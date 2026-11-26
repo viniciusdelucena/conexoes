@@ -1,8 +1,10 @@
 // Investimentos: cálculos puros (sem tela), para poderem ser testados em Node.
 //
-// Movimento: { id, tipo: "saldo" | "aporte", valorCentavos, data: "AAAA-MM-DD", ordem }
-//   saldo  = quanto a pessoa tem no total naquela data (já com rendimentos); substitui o total.
-//   aporte = dinheiro novo colocado; soma ao total.
+// Movimento: { id, tipo: "saldo" | "aporte" | "retirada", valorCentavos, data: "AAAA-MM-DD", nota, ordem }
+//   saldo    = quanto a pessoa tem no total naquela data (já com rendimentos); substitui o total.
+//   aporte   = dinheiro novo colocado; soma ao total.
+//   retirada = dinheiro que saiu dos investimentos; diminui o total e, primeiro, o aportado (o rendimento só cai
+//              se a retirada for maior que o aportado). Nunca tira mais do que havia.
 //   "ordem" desempata movimentos do mesmo dia (aporte e depois saldo no mesmo dia = o saldo vale).
 // Meta: { id, nome, alvoCentavos, prazo: "AAAA-MM-DD" | null }
 //
@@ -17,10 +19,23 @@ export const ordenarMovimentos = (lista) =>
 
 // "aportado" é o que a pessoa colocou do próprio bolso. O primeiro valor informado vira o ponto de partida
 // (não conta como rendimento); valores informados depois mudam o total, mas não o aportado.
-const VAZIO = { total: 0, aportado: 0, temSaldo: false };
+const VAZIO = { total: 0, aportado: 0, retirado: 0, temSaldo: false };
 function aplicar(e, m) {
-  if (m.tipo === "saldo") return { total: m.valorCentavos, aportado: e.temSaldo ? e.aportado : m.valorCentavos, temSaldo: true };
-  return { total: e.total + m.valorCentavos, aportado: e.aportado + m.valorCentavos, temSaldo: e.temSaldo };
+  if (m.tipo === "saldo") {
+    return { total: m.valorCentavos, aportado: e.temSaldo ? e.aportado : m.valorCentavos, retirado: e.temSaldo ? e.retirado : 0, temSaldo: true };
+  }
+  if (m.tipo === "retirada") {
+    const saiu = Math.min(m.valorCentavos, Math.max(0, e.total));
+    return { total: e.total - saiu, aportado: Math.max(0, e.aportado - saiu), retirado: e.retirado + saiu, temSaldo: e.temSaldo };
+  }
+  return { total: e.total + m.valorCentavos, aportado: e.aportado + m.valorCentavos, retirado: e.retirado, temSaldo: e.temSaldo };
+}
+
+// Quanto a pessoa tinha ao fim de uma data (serve para conferir se uma retirada cabe). "ignorarId" deixa de fora o registro que está sendo editado.
+export function totalAte(movs, data, ignorarId = null) {
+  let e = VAZIO;
+  for (const m of ordenarMovimentos(movs)) if (m.data <= data && m.id !== ignorarId) e = aplicar(e, m);
+  return e.total;
 }
 
 // Situação de hoje: total, quanto foi aportado, rendimento (pode ser negativo) e datas úteis para a tela.
@@ -34,6 +49,7 @@ export function situacao(movs) {
     quantidade: ord.length,
     total: e.total,
     aportado: e.aportado,
+    retirado: e.retirado,
     rendimento,
     rendimentoPct: e.aportado > 0 ? (rendimento / e.aportado) * 100 : 0,
     ultimaData: ord.length ? ord[ord.length - 1].data : null,
@@ -42,7 +58,7 @@ export function situacao(movs) {
 }
 
 // Um ponto por mês, do primeiro movimento até o mês atual. Mês sem movimento repete o anterior.
-// Cada ponto: { m, total, aportado, rendimento, aporteMes } (valores no fim do mês).
+// Cada ponto: { m, total, aportado, rendimento, aporteMes, retiradaMes } (valores no fim do mês).
 export function serieMensal(movs, hoje = mesAtual()) {
   const ord = ordenarMovimentos(movs);
   if (!ord.length) return [];
@@ -52,13 +68,15 @@ export function serieMensal(movs, hoje = mesAtual()) {
   const pontos = [];
   let e = VAZIO, i = 0;
   for (let m = primeiro; m <= fim; m = somarMeses(m, 1)) {
-    let aporteMes = 0;
+    let aporteMes = 0, retiradaMes = 0;
     while (i < ord.length && ord[i].data.slice(0, 7) <= m) {
       if (ord[i].tipo === "aporte") aporteMes += ord[i].valorCentavos;
+      const antes = e.retirado;
       e = aplicar(e, ord[i]);
+      if (ord[i].tipo === "retirada") retiradaMes += e.retirado - antes;
       i++;
     }
-    pontos.push({ m, total: e.total, aportado: e.aportado, rendimento: e.total - e.aportado, aporteMes });
+    pontos.push({ m, total: e.total, aportado: e.aportado, rendimento: e.total - e.aportado, aporteMes, retiradaMes });
   }
   return pontos;
 }

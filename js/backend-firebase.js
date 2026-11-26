@@ -100,8 +100,9 @@ export async function criarBackendFirebase() {
     },
 
     // ----- Investimentos (households/{casa}/investments/{id}) -----
-    //   { tipo: "saldo" | "aporte", valorCentavos, data: "AAAA-MM-DD", nota: "", ordem: milissegundos }
-    //   "saldo" = quanto a pessoa tem no total naquela data; "aporte" = dinheiro novo que entrou.
+    //   { tipo: "saldo" | "aporte" | "retirada", valorCentavos, data: "AAAA-MM-DD", nota: "", ordem: milissegundos }
+    //   "saldo" = quanto a pessoa tem no total naquela data; "aporte" = dinheiro novo que entrou;
+    //   "retirada" = dinheiro que saiu (a nota guarda a descrição).
     observarInvestimentos(casaId, aoReceber, aoFalhar) {
       return F.onSnapshot(
         F.collection(db, "households", casaId, "investments"),

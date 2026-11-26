@@ -27,12 +27,17 @@ export function montarGraficoInvest(pontos, { animar = false } = {}) {
   const area = h("div", { class: "evo-area" }, caixa, dica);
   const stat = (rot, val) => h("div", { class: "evo-stat" }, h("small", {}, rot), h("strong", {}, val));
 
+  // Coluna da tabela: aportes do mês e, se houve, retiradas (com sinal de menos).
+  const movimentoDoMes = (p) => p.retiradaMes > 0
+    ? [p.aporteMes ? `+${reais(p.aporteMes)}` : null, `\u2212${reais(p.retiradaMes)}`].filter(Boolean).join(" · ")
+    : p.aporteMes ? reais(p.aporteMes) : "\u2014";
+
   const tabela = h("details", { class: "evo-tabela" },
     h("summary", {}, "Ver em tabela"),
     h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Mês"), h("th", {}, "Aportes"), h("th", {}, "Total"))),
+      h("thead", {}, h("tr", {}, h("th", {}, "Mês"), h("th", {}, pontos.some((p) => p.retiradaMes > 0) ? "Aportes e retiradas" : "Aportes"), h("th", {}, "Total"))),
       h("tbody", {}, [...pontos].reverse().map((p) => h("tr", {},
-        h("td", {}, rotuloCurto(p.m)), h("td", {}, p.aporteMes ? reais(p.aporteMes) : "—"), h("td", {}, reais(p.total)))))));
+        h("td", {}, rotuloCurto(p.m)), h("td", {}, movimentoDoMes(p)), h("td", {}, reais(p.total)))))));
 
   const raiz = h("article", { class: "cartao evo inv-evo" },
     h("header", { class: "evo-topo" },
@@ -101,6 +106,7 @@ export function montarGraficoInvest(pontos, { animar = false } = {}) {
         h("strong", {}, nomeMes(p.m)),
         h("span", {}, `Total: ${reais(p.total)}`),
         h("span", { class: "suave" }, `Aportado: ${reais(p.aportado)}`),
+        ...(p.retiradaMes > 0 ? [h("span", { class: "suave" }, `Retirado no mês: ${reais(p.retiradaMes)}`)] : []),
         h("span", { class: p.rendimento < 0 ? "atraso" : "suave" }, `Rendimento: ${comSinal(p.rendimento)}${p.aportado > 0 ? ` (${pct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%)` : ""}`));
       dica.hidden = false;
       const largura = dica.offsetWidth || 150;

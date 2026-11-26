@@ -595,7 +595,7 @@
     </form>
   </div>
 
-  <!-- Investimentos: aporte ou valor informado -->
+  <!-- Investimentos: aporte, retirada ou valor informado -->
   <div id="folha-invest" class="folha" hidden>
     <div class="folha-fundo" data-fechar></div>
     <form id="form-invest" class="folha-painel" novalidate aria-labelledby="invest-titulo">
@@ -607,7 +607,7 @@
       <label for="iv-data">Data</label>
       <input id="iv-data" type="date">
       <p id="invest-aviso" class="aviso-folha" role="status" hidden></p>
-      <label for="iv-nota">Observação <em>(opcional)</em></label>
+      <label for="iv-nota" id="iv-nota-rotulo">Observação <em>(opcional)</em></label>
       <input id="iv-nota" type="text" maxlength="40" placeholder="Ex.: Tesouro Selic, CDB do banco" autocomplete="off">
       <p id="erro-invest" class="erro" role="alert" hidden></p>
       <div class="folha-acoes">

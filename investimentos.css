@@ -8,7 +8,7 @@
 :root[data-theme="dark"] { --inv-texto-link: var(--primaria); --inv-alerta-texto: var(--alerta); }
 
 /* Resumo */
-.inv-hero .rd-nota { margin-top: 1rem; }
+.inv-hero .rd-nota { margin-top: 1rem; white-space: pre-line; }
 
 /* Gráfico: o total em verde (progresso) e o aportado tracejado */
 .inv-h3 { margin: 0; font-size: var(--t-secao); font-weight: 700; }
@@ -30,6 +30,11 @@
 .inv-mais { display: block; margin: 0 auto; }
 .inv-qtd { color: var(--suave); font-size: var(--t-leg); font-weight: 600; }
 .inv-aporte { color: var(--ok); }
+.inv-retirada { color: var(--inv-alerta-texto); }
+/* Aporte em destaque na primeira linha; atualizar e retirar dividem a segunda */
+.inv-acoes { flex-wrap: wrap; }
+.inv-acoes .btn { min-width: 0; }
+.inv-acoes .btn.primario { flex: 1 1 100%; }
 
 .inv-meta-vazio { margin: 0 0 12px; font-size: var(--t-corpo); line-height: 1.45; }
 .inv-meta-criar { width: 100%; margin: 0 0 14px; }

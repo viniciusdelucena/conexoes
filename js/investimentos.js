@@ -1,8 +1,9 @@
 // Módulo Investimentos: quanto a casa tem investido, a evolução mês a mês, os aportes e as metas.
 //
-// Movimento: { id, tipo: "saldo" | "aporte", valorCentavos, data: "AAAA-MM-DD", nota, ordem }
-//   "saldo"  = o total que a pessoa informou ter naquela data (já com rendimentos)
-//   "aporte" = dinheiro novo colocado, que soma ao total
+// Movimento: { id, tipo: "saldo" | "aporte" | "retirada", valorCentavos, data: "AAAA-MM-DD", nota, ordem }
+//   "saldo"    = o total que a pessoa informou ter naquela data (já com rendimentos)
+//   "aporte"   = dinheiro novo colocado, que soma ao total
+//   "retirada" = dinheiro que saiu dos investimentos; "nota" guarda a descrição (para que foi)
 // Meta: { id, nome, alvoCentavos, prazo: "AAAA-MM-DD" | null }. Cada meta é medida pelo total investido.
 // Os cálculos ficam em invest-calc.js e o gráfico em invest-grafico.js.
 
@@ -11,7 +12,7 @@ import { icone } from "./icones.js";
 import { estadoVazio } from "./vazio.js";
 import { diaDaSemana, DIAS_SEMANA } from "./calendario.js";
 import { hojeIso, dataCurta } from "./periodos.js";
-import { situacao, serieMensal, ritmoMensal, progressoMeta, ordenarMetas, ordenarMovimentos, metaMaisProxima } from "./invest-calc.js";
+import { situacao, serieMensal, ritmoMensal, progressoMeta, ordenarMetas, ordenarMovimentos, metaMaisProxima, totalAte } from "./invest-calc.js";
 import { montarGraficoInvest, comSinal } from "./invest-grafico.js";
 import { esqueletoPagina } from "./esqueleto.js";
 
@@ -70,7 +71,7 @@ export function configurarInvestimentos(contexto) {
         }),
         secaoMetas(sit, ritmo));
     } else {
-      partes.push(hero(sit), acoes(), montarGraficoInvest(serieMensal(movs), { animar }), secaoMetas(sit, ritmo), historico());
+      partes.push(hero(sit), acoes(sit), montarGraficoInvest(serieMensal(movs), { animar }), secaoMetas(sit, ritmo), historico());
     }
     caixa.replaceChildren(...partes);
   }
@@ -86,13 +87,26 @@ export function configurarInvestimentos(contexto) {
       h("div", { class: "rd-meta" },
         item("Aportado", reais(sit.aportado)),
         item(`Rendimento${pct}`, comSinal(sit.rendimento))),
-      sit.ultimoSaldoData ? h("p", { class: "rd-nota" }, `Último valor informado em ${dataComAno(sit.ultimoSaldoData)}`) : null);
+      notaHero(sit) ? h("p", { class: "rd-nota" }, notaHero(sit)) : null);
   }
 
-  function acoes() {
-    return h("div", { class: "gt-acoes" },
+  // Linha pequena do cartão principal: quando o valor foi informado e quanto já saiu dos investimentos.
+  function notaHero(sit) {
+    return [
+      sit.ultimoSaldoData ? `Último valor informado em ${dataComAno(sit.ultimoSaldoData)}` : null,
+      sit.retirado > 0 ? `Já retirado: ${reais(sit.retirado)}` : null
+    ].filter(Boolean).join("\n");
+  }
+
+  // Aporte em destaque; embaixo, atualizar o valor e retirar.
+  function acoes(sit) {
+    return h("div", { class: "gt-acoes inv-acoes" },
       h("button", { class: "btn primario", type: "button", onclick: () => abrirMov("aporte", null) }, "+ Adicionar aporte"),
-      h("button", { class: "btn", type: "button", onclick: () => abrirMov("saldo", null) }, "Atualizar valor"));
+      h("button", { class: "btn", type: "button", onclick: () => abrirMov("saldo", null) }, "Atualizar valor"),
+      h("button", {
+        class: "btn", type: "button", "aria-label": "Registrar retirada de investimento",
+        disabled: sit.total > 0 ? null : true, onclick: () => abrirMov("retirada", null)
+      }, "Retirar"));
   }
 
   // ----- Metas -----
@@ -169,13 +183,15 @@ export function configurarInvestimentos(contexto) {
 
   function linhaMov(m) {
     const aporte = m.tipo === "aporte";
+    const retirada = m.tipo === "retirada";
     return h("li", {},
       h("button", { class: "ct-linha", type: "button", onclick: () => abrirMov(m.tipo, m) },
-        h("span", { class: "ct-ico", html: icone(aporte ? "plus" : "invest", 20) }),
+        h("span", { class: "ct-ico", html: icone(aporte ? "plus" : retirada ? "minus" : "invest", 20) }),
         h("span", { class: "ct-info" },
-          h("span", { class: "ct-nome" }, aporte ? "Aporte" : "Atualização"),
+          h("span", { class: "ct-nome" }, aporte ? "Aporte" : retirada ? "Retirada" : "Atualização"),
           h("span", { class: "ct-sub" }, `${DIAS_SEMANA[diaDaSemana(m.data)]}, ${dataComAno(m.data)}` + (m.nota ? ` · ${m.nota}` : ""))),
-        h("span", { class: "ct-valor" + (aporte ? " inv-aporte" : "") }, aporte ? `+${reais(m.valorCentavos)}` : reais(m.valorCentavos)),
+        h("span", { class: "ct-valor" + (aporte ? " inv-aporte" : retirada ? " inv-retirada" : "") },
+          aporte ? `+${reais(m.valorCentavos)}` : retirada ? `−${reais(m.valorCentavos)}` : reais(m.valorCentavos)),
         h("span", { class: "ct-seta", html: icone("dir", 16) })));
   }
 
@@ -194,9 +210,9 @@ export function configurarInvestimentos(contexto) {
     const el = $("invest-aviso");
     const ult = situacao(movs).ultimoSaldoData;
     const data = $("iv-data").value;
-    const antes = tipoMov === "aporte" && ult && /^\d{4}-\d{2}-\d{2}$/.test(data) && data < ult;
+    const antes = (tipoMov === "aporte" || tipoMov === "retirada") && ult && /^\d{4}-\d{2}-\d{2}$/.test(data) && data < ult;
     el.hidden = !antes;
-    if (antes) el.textContent = `Esta data é anterior ao último valor informado (${dataCurta(ult)}), que já inclui esse dinheiro. O total de hoje não muda.`;
+    if (antes) el.textContent = `Esta data é anterior ao último valor informado (${dataCurta(ult)}), que já ${tipoMov === "retirada" ? "considera essa retirada" : "inclui esse dinheiro"}. O total de hoje não muda.`;
   }
 
   function abrirMov(tipo, mov) {
@@ -204,15 +220,22 @@ export function configurarInvestimentos(contexto) {
     tipoMov = tipo; alvoMov = mov;
     erroMov("");
     const aporte = tipo === "aporte";
+    const retirada = tipo === "retirada";
     const primeira = !movs.length;
-    $("invest-titulo").textContent = mov ? (aporte ? "Editar aporte" : "Editar atualização")
-      : aporte ? "Adicionar aporte" : primeira ? "Quanto você tem investido?" : "Atualizar valor";
+    $("invest-titulo").textContent = mov ? (aporte ? "Editar aporte" : retirada ? "Editar retirada" : "Editar atualização")
+      : aporte ? "Adicionar aporte" : retirada ? "Retirar dinheiro" : primeira ? "Quanto você tem investido?" : "Atualizar valor";
     $("invest-dica").textContent = aporte
       ? "Dinheiro novo que você colocou. Ele soma ao total investido."
+      : retirada
+        ? `Dinheiro que você tirou dos investimentos. Ele sai do total investido e não muda o rendimento. Hoje você tem ${reais(situacao(movs).total)} investidos.`
       : primeira
         ? "Some tudo o que você tem investido hoje (banco, corretora, poupança). Depois é só atualizar quando quiser."
         : "Informe o total que você tem hoje, somando tudo com os rendimentos. O que mudou desde o último valor vira rendimento.";
-    $("iv-valor-rotulo").textContent = aporte ? "Valor do aporte" : "Total que você tem";
+    $("iv-valor-rotulo").textContent = aporte ? "Valor do aporte" : retirada ? "Valor retirado" : "Total que você tem";
+    // Na retirada, o campo de texto é a descrição: para que foi o dinheiro.
+    $("iv-nota-rotulo").replaceChildren(retirada ? "Descrição " : "Observação ", h("em", {}, "(opcional)"));
+    $("iv-nota").placeholder = retirada ? "Ex.: Viagem, conserto do carro" : "Ex.: Tesouro Selic, CDB do banco";
+    $("iv-nota").maxLength = retirada ? 60 : 40;
     $("iv-valor").value = mov ? paraCampo(mov.valorCentavos) : "";
     $("iv-data").value = mov ? mov.data : hojeIso();
     $("iv-data").max = hojeIso();
@@ -226,19 +249,28 @@ export function configurarInvestimentos(contexto) {
 
   function salvarMov() {
     const aporte = tipoMov === "aporte";
+    const retirada = tipoMov === "retirada";
     const valorCentavos = parseReais($("iv-valor").value);
     const data = $("iv-data").value;
     const nota = $("iv-nota").value.trim();
-    if (aporte ? !(valorCentavos > 0) : !(valorCentavos >= 0)) {
-      return erroMov(aporte ? "Informe o valor do aporte, por exemplo 500,00." : "Informe quanto você tem, por exemplo 12.500,00.");
+    if (aporte || retirada ? !(valorCentavos > 0) : !(valorCentavos >= 0)) {
+      return erroMov(aporte ? "Informe o valor do aporte, por exemplo 500,00."
+        : retirada ? "Informe o valor retirado, por exemplo 500,00." : "Informe quanto você tem, por exemplo 12.500,00.");
     }
     if (valorCentavos > LIMITE) return erroMov("Esse valor está alto demais. Confira os números.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return erroMov("Escolha a data.");
     if (data > hojeIso()) return erroMov("A data não pode ser no futuro.");
+    if (retirada) {
+      // A retirada não pode ser maior do que havia investido naquela data.
+      const tinha = totalAte(movs, data, alvoMov ? alvoMov.id : null);
+      if (valorCentavos > tinha) {
+        return erroMov(tinha > 0 ? `Nessa data você tinha ${reais(tinha)} investidos. A retirada não pode ser maior que isso.` : "Nessa data você ainda não tinha dinheiro investido.");
+      }
+    }
     const id = alvoMov ? alvoMov.id : null;
     const dados = id ? { valorCentavos, data, nota } : { tipo: tipoMov, valorCentavos, data, nota, ordem: Date.now() };
     fecharFolhas();
-    contexto.aviso(id ? "Registro atualizado" : aporte ? "Aporte adicionado" : "Valor atualizado");
+    contexto.aviso(id ? "Registro atualizado" : aporte ? "Aporte adicionado" : retirada ? "Retirada registrada" : "Valor atualizado");
     animarProximo = false;
     executar(() => backend().salvarInvestimento(casa(), id, dados));
   }
