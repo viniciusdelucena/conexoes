@@ -1,6 +1,6 @@
 // Service worker simples: guarda os arquivos do app para abrir offline.
 // Os dados financeiros NÃO passam por aqui; o Firestore tem cache próprio.
-const VERSAO = "v62";
+const VERSAO = "v65";
 const CACHE = `financas-${VERSAO}`;
 const ARQUIVOS = [
   "./",
@@ -22,6 +22,7 @@ const ARQUIVOS = [
   "./js/logo.js",
   "./js/analise.js",
   "./js/assistente.js",
+  "./js/radar.js",
   "./js/dividas.js",
   "./js/calendario.js",
   "./js/contas.js",

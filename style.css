@@ -518,7 +518,13 @@ input[type="text"]:focus, input[type="search"]:focus, input[type="date"]:focus {
   transition: color .25s;
 }
 @media (hover: hover) { .aba:not(.ativa):hover { color: var(--texto); } }
-.aba .ico { display: grid; place-items: center; line-height: 0; }
+.aba .ico { position: relative; display: grid; place-items: center; line-height: 0; }
+/* Ponto no ícone do Assistente quando o Radar tem algo que pede atenção (vermelho = urgente, âmbar = vale olhar) */
+.aba[data-ponto] .ico::after {
+  content: ""; position: absolute; top: -3px; right: -5px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--alerta); box-shadow: 0 0 0 2px var(--cartao);
+}
+.aba[data-ponto="alerta"] .ico::after { background: var(--erro); }
 .aba.ativa { color: #fff; }
 .aba.ativa .ico { animation: pula .5s cubic-bezier(.3, 1.6, .5, 1); }
 .aba:focus-visible { outline: 2px solid var(--primaria); outline-offset: -3px; border-radius: 22px; }

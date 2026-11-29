@@ -393,13 +393,22 @@
       </section>
 
       <section id="pagina-assistente" class="pagina" hidden>
-        <div class="chat">
-          <div id="chat-msgs" class="chat" aria-live="polite"></div>
+        <div class="barra-ferramentas">
+          <div class="segmentado" role="tablist" aria-label="Assistente">
+            <button type="button" role="tab" class="ativo" data-aba="radar" aria-selected="true">Radar<span id="as-n" class="as-n" hidden></span></button>
+            <button type="button" role="tab" data-aba="perguntar" aria-selected="false">Perguntar</button>
+          </div>
         </div>
-        <form id="chat-form" class="chat-form" autocomplete="off">
-          <input id="chat-texto" type="text" placeholder="Pergunte sobre suas contas…" aria-label="Sua pergunta" enterkeyhint="send">
-          <button id="chat-enviar" type="submit" aria-label="Enviar" data-ico="dir" data-tam="20"></button>
-        </form>
+        <div id="as-radar" role="tabpanel" aria-label="Radar"></div>
+        <div id="as-perguntar" role="tabpanel" aria-label="Perguntar" hidden>
+          <div class="chat">
+            <div id="chat-msgs" class="chat" aria-live="polite"></div>
+          </div>
+          <form id="chat-form" class="chat-form" autocomplete="off">
+            <input id="chat-texto" type="text" placeholder="Pergunte sobre suas contas…" aria-label="Sua pergunta" enterkeyhint="send">
+            <button id="chat-enviar" type="submit" aria-label="Enviar" data-ico="dir" data-tam="20"></button>
+          </form>
+        </div>
       </section>
 
       <section id="pagina-config" class="pagina" hidden>
@@ -512,6 +521,25 @@
       <div class="folha-acoes">
         <button type="button" class="btn" data-fechar>Cancelar</button>
         <button type="submit" class="btn primario">Salvar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Dívidas: adiantar parcelas (a folha é montada por js/contas.js) -->
+  <div id="folha-adiantar" class="folha" hidden>
+    <div class="folha-fundo" data-fechar></div>
+    <form id="form-adiantar" class="folha-painel" novalidate aria-labelledby="adiantar-titulo">
+      <div class="folha-alca" aria-hidden="true"></div>
+      <h2 id="adiantar-titulo">Adiantar parcelas</h2>
+      <p id="adiantar-conta" class="ad-conta"></p>
+      <p class="sub pequeno dica">Marque os meses que quer pagar agora. As parcelas desmarcadas continuam em Contas, no mês de cada uma.</p>
+      <div id="adiantar-blocos" class="ad-blocos"></div>
+      <p id="adiantar-resumo" class="ad-resumo" role="status" aria-live="polite"></p>
+      <p class="sub pequeno dica">Conta pelo valor cheio da parcela, sem desconto de juros.</p>
+      <p id="erro-adiantar" class="erro" role="alert" hidden></p>
+      <div class="folha-acoes">
+        <button type="button" class="btn" data-fechar>Cancelar</button>
+        <button type="submit" id="btn-adiantar-ok" class="btn primario">Confirmar</button>
       </div>
     </form>
   </div>

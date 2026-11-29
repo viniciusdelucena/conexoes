@@ -341,3 +341,9 @@ select:focus { outline: 2px solid var(--primaria); outline-offset: 1px; }
 .rd-tend span { text-wrap: balance; }
 /* Botão de fechar das folhas: área de toque de 44px mesmo com o desenho de 36px */
 .folha-x::after { content: ""; position: absolute; inset: -4px; }
+
+/* Parcelas adiantadas no cartão da dívida */
+.dv-chips { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.dv-adiantadas { margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--ok-fundo); color: var(--ok); font-size: .82rem; overflow-wrap: anywhere; }
+.dv-acoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.dv-acoes .dv-add { margin: 0; }

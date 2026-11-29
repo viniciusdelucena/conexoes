@@ -10,8 +10,12 @@ export function saldoPorMes(lista, hoje = mesAtual()) {
   const parcelas = [];
   for (const d of lista) {
     const pagas = new Set(d.pagas || []);
+    const adiantadas = new Map((d.adiantadas || []).map((a) => [a.k, a.em]));
     for (let k = 1; k <= d.totalParcelas; k++) {
-      parcelas.push({ mes: somarMeses(d.mesInicio, k - 1), valor: d.valorCentavos, paga: pagas.has(k) });
+      const mes = somarMeses(d.mesInicio, k - 1);
+      // Parcela adiantada baixa o saldo no mês em que foi paga, não no mês em que venceria.
+      const em = adiantadas.get(k);
+      parcelas.push({ mes, baixa: em && diffMeses(em, mes) > 0 ? em : mes, valor: d.valorCentavos, paga: pagas.has(k) });
     }
   }
   const total = parcelas.reduce((s, p) => s + p.valor, 0);
@@ -24,7 +28,7 @@ export function saldoPorMes(lista, hoje = mesAtual()) {
   for (let m = min; diffMeses(m, max) >= 0; m = somarMeses(m, 1)) {
     let abatido = 0, doMes = 0, atrasado = 0;
     for (const p of parcelas) {
-      if (p.mes <= m && (p.paga || (m > hoje && p.mes >= hoje))) abatido += p.valor;
+      if (p.baixa <= m && (p.paga || (m > hoje && p.mes >= hoje))) abatido += p.valor;
       if (p.mes === m) doMes += p.valor;
       if (!p.paga && p.mes <= m && p.mes <= hoje) atrasado += p.valor;
     }

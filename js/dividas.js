@@ -2,7 +2,8 @@
 //
 // Ninguém cadastra nem marca nada aqui. O cadastro e o "paguei" ficam em Contas; esta aba lê as contas e os pagamentos
 // e mostra se o que falta pagar está caindo. Cada parcela vira uma "dívida" (veja derivarDividas em periodos.js):
-//   { id, contaId, nome, grupo, valorCentavos, totalParcelas, mesInicio: "AAAA-MM", diaVencimento, pagas: [1, 2, ...] }
+//   { id, contaId, nome, grupo, valorCentavos, totalParcelas, mesInicio: "AAAA-MM", diaVencimento, pagas: [1, 2, ...], adiantadas: [{ k, em }] }
+//   (adiantadas já estão em pagas: foram pagas antes do vencimento)
 // A parcela k cai no mês (mesInicio + k - 1).
 
 import { estadoVazio } from "./vazio.js";
@@ -10,7 +11,7 @@ import { $, h, reais, animarValor, animarLargura, mesAtual, somarMeses, diffMese
 import { icone } from "./icones.js";
 import { montarEvolucao, saldoPorMes } from "./evolucao.js";
 import { diasNoMes } from "./calendario.js";
-import { listaPeriodos, derivarDividas } from "./periodos.js";
+import { listaPeriodos, derivarDividas, faixaParcelas } from "./periodos.js";
 
 let ctx = null;          // { aoResumo, abrirConta(idDaConta), irParaContas() }
 let contas = [];
@@ -34,12 +35,18 @@ export function diaDaParcela(d, ym) {
 export function calcularDivida(d) {
   const pagas = new Set((d.pagas || []).filter((n) => n >= 1 && n <= d.totalParcelas));
   const restantes = d.totalParcelas - pagas.size;
+  // A dívida termina na última parcela ainda em aberto (com parcelas adiantadas, antes do fim do cronograma).
+  let ultima = d.totalParcelas;
+  if (restantes > 0) while (ultima > 1 && pagas.has(ultima)) ultima--;
+  const adiantadas = new Set((d.adiantadas || []).map((a) => a.k).filter((k) => pagas.has(k)));
   return {
     pagas,
     pagasN: pagas.size,
+    adiantadas,
+    adiantadasN: adiantadas.size,
     restantes,
     restanteCentavos: restantes * d.valorCentavos,
-    fim: somarMeses(d.mesInicio, d.totalParcelas - 1)
+    fim: somarMeses(d.mesInicio, ultima - 1)
   };
 }
 
@@ -89,7 +96,10 @@ export function montarMeses(lista) {
       const itens = [];
       for (const d of g.itens) {
         const k = diffMeses(d.mesInicio, m) + 1;
-        if (k >= 1 && k <= d.totalParcelas) itens.push({ d, k, paga: calculos.get(d.id).pagas.has(k), dia: diaDaParcela(d, m) });
+        if (k >= 1 && k <= d.totalParcelas) {
+          const calc = calculos.get(d.id);
+          itens.push({ d, k, paga: calc.pagas.has(k), adiantada: calc.adiantadas.has(k), dia: diaDaParcela(d, m) });
+        }
       }
       if (!itens.length) continue;
       const feitas = itens.filter((i) => i.paga).length;
@@ -97,6 +107,7 @@ export function montarMeses(lista) {
         chave: g.chave, contaId: g.contaId, nome: g.nome, composta: g.composta, itens,
         total: itens.reduce((s, i) => s + i.d.valorCentavos, 0),
         quitado: feitas === itens.length, parcial: feitas > 0 && feitas < itens.length,
+        adiantada: itens.every((i) => i.adiantada),
         dia: itens[0].dia
       });
     }
@@ -114,7 +125,9 @@ export function montarMeses(lista) {
 // Para onde vai o total das parcelas: compara este mês com o seguinte.
 export function tendenciaDasParcelas(lista, hoje = mesAtual()) {
   const todos = montarMeses(lista);
-  const total = (m) => (todos.find((x) => x.m === m) || { total: 0 }).total;
+  // Parcelas adiantadas já foram pagas: não entram na conta do que ainda vai pesar no mês.
+  const total = (m) => ((todos.find((x) => x.m === m) || { itens: [] }).itens)
+    .filter((i) => !i.adiantada).reduce((s, i) => s + i.d.valorCentavos, 0);
   const agora = total(hoje), depois = total(somarMeses(hoje, 1));
   if (!agora && !depois) return null;
   return { agora, depois, dif: depois - agora };
@@ -342,7 +355,8 @@ function cartaoMes(m, hoje) {
 }
 
 // Situação da parcela do mês: só vale a pena avisar do mês atual e dos passados.
-function situacao(ym, dia, paga) {
+function situacao(ym, dia, paga, adiantada = false) {
+  if (adiantada) return { tom: "ok", texto: "Adiantada" };
   if (paga) return { tom: "ok", texto: "Paga" };
   const hoje = mesAtual();
   if (diffMeses(ym, hoje) > 0) return { tom: "atraso", texto: "Em aberto" };
@@ -356,7 +370,7 @@ function situacao(ym, dia, paga) {
 
 // Uma conta no mês: nome, parcelas, valor e se já foi paga (só mostra, não marca).
 function linhaConta(g, ym) {
-  const sit = situacao(ym, g.dia, g.quitado);
+  const sit = situacao(ym, g.dia, g.quitado, g.adiantada);
   const chave = `${ym}|${g.chave}`;
   const aberto = expandidos.has(chave);
   const nomes = g.itens.map((i) => `${g.composta ? i.d.nome + " " : ""}${i.k}/${i.d.totalParcelas}`).join(" · ");
@@ -379,7 +393,7 @@ function linhaConta(g, ym) {
     aberto
       ? h("ul", { class: "p-itens" }, g.itens.map((i) => h("li", {},
           h("span", { class: "pi-nome" }, i.d.nome),
-          h("span", { class: "pi-sub" }, `parcela ${i.k} de ${i.d.totalParcelas}`),
+          h("span", { class: "pi-sub" }, `parcela ${i.k} de ${i.d.totalParcelas}${i.adiantada ? " · adiantada" : ""}`),
           h("span", { class: "pi-valor" }, reais(i.d.valorCentavos)))))
       : null
   );
@@ -395,19 +409,33 @@ function cartaoConta(g) {
   const fim = ativas.reduce((mx, x) => (mx === null || diffMeses(mx, x.c.fim) > 0 ? x.c.fim : mx), null);
   const n = g.itens.length;
   const unica = cs[0];
+  const nAdiantadas = cs.reduce((s, x) => s + x.c.adiantadasN, 0);
+  const valorAdiantado = cs.reduce((s, x) => s + x.c.adiantadasN * x.d.valorCentavos, 0);
+  const textoPagas = ({ d, c }) => `${reais(d.valorCentavos)} × ${d.totalParcelas} · ${c.pagasN} ${c.pagasN === 1 ? "paga" : "pagas"}`;
   return h("article", { class: "divida grupo", style: "cursor:default" },
     h("div", { class: "dv-topo" },
       h("h3", {}, g.nome),
-      g.composta ? h("span", { class: "chip atual" }, `${n} parcelas`) : null),
+      h("span", { class: "dv-chips" },
+        nAdiantadas ? h("span", { class: "chip ok" }, nAdiantadas === 1 ? "1 adiantada" : `${nAdiantadas} adiantadas`) : null,
+        g.composta ? h("span", { class: "chip atual" }, `${n} parcelas`) : null)),
     h("div", { class: "dv-valor" }, reais(restante), h("small", {}, restante > 0 ? " falta pagar" : " quitada")),
     h("div", { class: "barra" }, h("span", { style: `width:${pct}%` })),
     h("div", { class: "dv-meta" },
       h("span", {}, `${pct}% quitado`),
       h("span", {}, fim ? `termina em ${mesCurto(fim)}` : "Quitada")),
     g.composta
-      ? h("ul", { class: "dv-itens" }, cs.map(({ d, c }) => h("li", { class: "dv-item" },
-          h("span", { class: "pi-nome" }, d.nome),
-          h("span", { class: "pi-sub" }, `${reais(d.valorCentavos)} × ${d.totalParcelas} · ${c.pagasN} ${c.pagasN === 1 ? "paga" : "pagas"}` + (c.restantes ? ` · até ${mesCurto(c.fim)}` : " · quitada")))))
-      : h("p", { class: "sub dv-uma" }, `${reais(unica.d.valorCentavos)} × ${unica.d.totalParcelas} · ${unica.c.pagasN} ${unica.c.pagasN === 1 ? "paga" : "pagas"}`),
-    h("button", { type: "button", class: "btn-sutil dv-add", onclick: () => ctx.abrirConta(g.contaId) }, "Editar em Contas"));
+      ? h("ul", { class: "dv-itens" }, cs.map((x) => h("li", { class: "dv-item" },
+          h("span", { class: "pi-nome" }, x.d.nome),
+          h("span", { class: "pi-sub" }, textoPagas(x) + (x.c.restantes ? ` · até ${mesCurto(x.c.fim)}` : " · quitada")))))
+      : h("p", { class: "sub dv-uma" }, textoPagas(unica)),
+    nAdiantadas
+      ? h("p", { class: "dv-adiantadas" },
+        h("strong", {}, `Adiantadas: ${reais(valorAdiantado)}`),
+        ` (${cs.filter((x) => x.c.adiantadasN).map((x) => `${g.composta ? x.d.nome + " " : ""}${faixaParcelas([...x.c.adiantadas], x.d.totalParcelas)}`).join(" · ")})`)
+      : null,
+    h("div", { class: "dv-acoes" },
+      restante > 0 || nAdiantadas
+        ? h("button", { type: "button", class: "btn-sutil dv-add", onclick: () => ctx.adiantar(g.contaId) }, nAdiantadas ? "Mudar adiantamento" : "Adiantar parcelas")
+        : null,
+      h("button", { type: "button", class: "btn-sutil dv-add", onclick: () => ctx.abrirConta(g.contaId) }, "Editar em Contas")));
 }

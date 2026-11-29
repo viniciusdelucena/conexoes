@@ -296,13 +296,13 @@
 }
 
 /* Seletor de visão: trilho de vidro, aba ativa como pílula clara (igual ao dock) */
-#pagina-dividas .segmentado, #pagina-config .segmentado {
+#pagina-dividas .segmentado, #pagina-config .segmentado, #pagina-assistente .segmentado {
   background: var(--vidro); border: 1px solid var(--vidro-borda); border-radius: 20px; padding: 5px;
   -webkit-backdrop-filter: var(--vidro-blur); backdrop-filter: var(--vidro-blur);
   box-shadow: var(--vidro-sombra), var(--vidro-brilho);
 }
-#pagina-dividas .segmentado button, #pagina-config .segmentado button { border-radius: 15px; }
-#pagina-dividas .segmentado button.ativo, #pagina-config .segmentado button.ativo {
+#pagina-dividas .segmentado button, #pagina-config .segmentado button, #pagina-assistente .segmentado button { border-radius: 15px; }
+#pagina-dividas .segmentado button.ativo, #pagina-config .segmentado button.ativo, #pagina-assistente .segmentado button.ativo {
   background: var(--vidro-ind); color: var(--primaria);
   box-shadow: 0 4px 12px rgba(110, 30, 45, .18), 0 0 0 1px var(--vidro-borda), inset 0 1px 0 rgba(255, 255, 255, .9);
 }
@@ -492,6 +492,12 @@
 .ch-kpi, .ch-destaque, .ch-dica, .ch-etq {
   border: 1px solid var(--superficie-borda);
 }
+/* Radar: cartões no mesmo vidro das outras telas */
+#pagina-assistente .cartao:not(.as-hero) {
+  background: var(--superficie); border: 1px solid var(--superficie-borda); border-radius: 24px;
+  box-shadow: var(--superficie-sombra);
+}
+#pagina-assistente .as-hero { border-radius: 24px; box-shadow: var(--superficie-sombra); }
 .ch-kpi, .ch-destaque { background: var(--superficie-2); border-radius: 16px; }
 .ch-destaque strong { text-shadow: 0 1px 10px var(--marca-sombra); }
 .ch-dica { border-radius: 16px; }
@@ -672,7 +678,9 @@ small { font-size: max(.75rem, .85em); }
 /* Escuro: a aba ativa dos seletores usa texto claro (vermelho sobre a pílula cinza ficava com pouco contraste) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) #pagina-dividas .segmentado button.ativo,
-  :root:not([data-theme="light"]) #pagina-config .segmentado button.ativo { color: #fff; }
+  :root:not([data-theme="light"]) #pagina-config .segmentado button.ativo,
+  :root:not([data-theme="light"]) #pagina-assistente .segmentado button.ativo { color: #fff; }
 }
 :root[data-theme="dark"] #pagina-dividas .segmentado button.ativo,
-:root[data-theme="dark"] #pagina-config .segmentado button.ativo { color: #fff; }
+:root[data-theme="dark"] #pagina-config .segmentado button.ativo,
+:root[data-theme="dark"] #pagina-assistente .segmentado button.ativo { color: #fff; }

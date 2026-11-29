@@ -7,8 +7,19 @@
 //   chips (etiquetas) · detalhes (conteúdo que abre ao tocar) · p (texto curto)
 
 import { reais, mesCurto, somarMeses, diffMeses, mesAtual } from "./util.js";
-import { listaPeriodos, periodoDeHoje, calcularPeriodo, derivarDividas, hojeIso, resumoTetoPeriodo, rotuloPeriodo } from "./periodos.js";
+import { listaPeriodos, periodoDeHoje, calcularPeriodo, derivarDividas, hojeIso, resumoTetoPeriodo, rotuloPeriodo, temVencimento, diasEntre, dataCurta } from "./periodos.js";
+import { diaDaSemana, DIAS_SEMANA } from "./calendario.js";
 import { calcularDivida, calcularResumo, rotuloDivida } from "./dividas.js";
+
+// "hoje", "amanhã", "ontem", "há 3 dias", "dia 02/12 (terça)"
+export function quando(iso, hoje) {
+  const d = diasEntre(hoje, iso);
+  if (d === 0) return "hoje";
+  if (d === 1) return "amanhã";
+  if (d === -1) return "ontem";
+  if (d < 0) return `há ${-d} dias`;
+  return `dia ${dataCurta(iso)} (${DIAS_SEMANA[diaDaSemana(iso)]})`;
+}
 
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const p = (txt) => ({ t: "p", txt });
@@ -89,6 +100,8 @@ const VAZIO = {
 };
 
 const SUG = {
+  vence: "O que vence esta semana?",
+  cabe: "Cabe um gasto de R$ 150 agora?",
   mes: "Como estamos mês a mês?",
   quitar: "Como quitar mais rápido?",
   fim: "Quando fico livre das dívidas?",
@@ -229,9 +242,71 @@ export function analisarOndeVai(dados, hoje) {
   return { titulo: "Onde vai o dinheiro", blocos, sugestoes: [SUG.quitar, SUG.imprev, SUG.mes] };
 }
 
+export function analisarVencimentos(dados, hoje) {
+  if (semDados(dados)) return VAZIO;
+  const lista = listaPeriodos(dados.meses);
+  const per = periodoDeHoje(lista, hoje);
+  if (!per) return { titulo: "Próximos vencimentos", blocos: [dica("info", "Hoje não cai em nenhum período. Crie o período atual em Contas.")], sugestoes: [SUG.mes] };
+  const r = calcularPeriodo(per, { contas: dados.contas, periodos: lista, gastos: dados.gastos });
+  const abertas = r.itens.filter((i) => !i.paga && temVencimento(i.conta));
+  const atrasadas = abertas.filter((i) => i.data < hoje);
+  const proximas = abertas.filter((i) => i.data >= hoje && diasEntre(hoje, i.data) <= 7);
+  const resto = abertas.filter((i) => i.data >= hoje && diasEntre(hoje, i.data) > 7);
+  const semDia = r.itens.filter((i) => !i.paga && !temVencimento(i.conta));
+  if (!atrasadas.length && !proximas.length) {
+    const blocos = [dica("ok", "Nada vence nos próximos 7 dias e não há conta atrasada.")];
+    if (resto.length) blocos.push(dica("info", `A próxima é ${resto[0].conta.nome}, ${quando(resto[0].data, hoje)} (${reais(resto[0].valor)}).`));
+    if (semDia.length) blocos.push(dica("info", `${semDia.length === 1 ? "Há 1 conta" : `Há ${semDia.length} contas`} em aberto sem dia de vencimento: ${semDia.slice(0, 4).map((i) => i.conta.nome).join(", ")}.`));
+    return { titulo: "Próximos vencimentos", blocos, sugestoes: [SUG.resumo, SUG.cabe] };
+  }
+  const lista7 = [...atrasadas, ...proximas];
+  const topo = Math.max(...lista7.map((i) => i.valor), 1);
+  const blocos = [
+    { t: "kpis", itens: [
+      kpi("Vence em 7 dias", reais(proximas.reduce((s, i) => s + i.valor, 0)), `${proximas.length} ${proximas.length === 1 ? "conta" : "contas"}`, "neutro"),
+      kpi("Atrasadas", reais(atrasadas.reduce((s, i) => s + i.valor, 0)), `${atrasadas.length} ${atrasadas.length === 1 ? "conta" : "contas"}`, atrasadas.length ? "alerta" : "ok")] },
+    { t: "ranking", titulo: "Em ordem de vencimento", itens: lista7.map((i) => ({
+      rotulo: `${i.conta.nome} · ${i.data < hoje ? `venceu ${quando(i.data, hoje)}` : quando(i.data, hoje)}`, texto: reais(i.valor), pct: Math.round((i.valor / topo) * 100), tom: i.data < hoje ? "alerta" : undefined })) }
+  ];
+  if (atrasadas.length) blocos.push(dica("alerta", "Se já pagou, marque a conta como paga em Contas para ela sair daqui."));
+  if (proximas.some((i) => i.estimada)) blocos.push(dica("info", "Algumas contas ainda têm valor estimado. Confira antes de pagar."));
+  return { titulo: "Próximos vencimentos", blocos, sugestoes: [SUG.cabe, SUG.resumo] };
+}
+
+// "Cabe um gasto de R$ 150?": compara com o que sobra do limite de imprevistos. As contas do período já estão separadas.
+export function analisarCabe(dados, hoje, valor) {
+  const lista = listaPeriodos(dados.meses);
+  if (semDados(dados) || !lista.length) return VAZIO;
+  const per = periodoDeHoje(lista, hoje);
+  if (!per) return { titulo: "Cabe no limite?", blocos: [dica("info", "Hoje não cai em nenhum período. Crie o período atual em Contas.")], sugestoes: [SUG.mes] };
+  const t = resumoTetoPeriodo(per, lista, dados.gastos, hoje);
+  if (!(t.teto > 0)) return { titulo: "Cabe no limite?", blocos: [dica("info", "Este período está sem limite de imprevistos. Defina um em Imprevistos para eu comparar.")], sugestoes: [SUG.resumo] };
+  const diasRest = diasEntre(hoje, per.fim) + 1;
+  if (!valor) {
+    return { titulo: "Quanto dá para gastar", blocos: [
+      { t: "kpis", itens: [kpi("Sobra do limite", reais(Math.max(0, t.restante)), `de ${reais(t.teto)}`, t.estourou ? "alerta" : "ok"), kpi("Por dia", t.porDia !== null ? reais(t.porDia) : "—", `até ${dataCurta(per.fim)}`, "neutro")] },
+      dica("info", "Diga o valor para eu conferir, por exemplo: “Cabe R$ 150?”.")], sugestoes: [SUG.cabe, SUG.imprev] };
+  }
+  const depois = t.restante - valor;
+  const cabe = depois >= 0;
+  const porDiaDepois = cabe && diasRest > 0 ? Math.floor(depois / diasRest) : null;
+  const blocos = [
+    { t: "kpis", itens: [
+      kpi("Sobra hoje", reais(Math.max(0, t.restante)), `de ${reais(t.teto)}`, "neutro"),
+      kpi(cabe ? "Depois do gasto" : "Faltaria", reais(Math.abs(depois)), cabe ? (porDiaDepois !== null ? `${reais(porDiaDepois)} por dia` : "") : "acima do limite", cabe ? "ok" : "alerta")] },
+    dica(cabe ? "ok" : "alerta", cabe
+      ? `Cabe. Os ${reais(valor)} saem do limite de imprevistos e ainda sobram ${reais(depois)} até ${dataCurta(per.fim)}.`
+      : `Não cabe no limite de imprevistos: faltariam ${reais(-depois)}. Dá para fazer, mas o limite do período estoura.`),
+    p("Considero só o limite de imprevistos. As contas em aberto do período já estão separadas e não entram aqui.")
+  ];
+  return { titulo: cabe ? "Cabe no limite" : "Passa do limite", blocos, sugestoes: [SUG.imprev, SUG.vence] };
+}
+
 // ---------- Interpretação da pergunta ----------
 const REGRAS = [
+  { id: "cabe", re: /\bcabe|posso gastar|posso comprar|consigo gastar|da para gastar|da pra gastar|comprar|gastar r/ },
   { id: "quitar", re: /quit|antecip|adiant|pagar mais|a mais|rapido|sobrar|extra|bola de neve|acabar/ },
+  { id: "vence", re: /venc|proximas contas|proximos pagamentos|esta semana|essa semana|da semana|atrasad/ },
   { id: "fim", re: /livre|terminar|termina|acaba|quando|fim das|previsao/ },
   { id: "imprev", re: /imprevist|limite|teto/ },
   { id: "onde", re: /onde|gast|categoria|maior|pesa|composicao|divid.*(gasto|conta)/ },
@@ -245,8 +320,10 @@ export function responder(pergunta, dados, hoje = hojeIso()) {
   const acha = REGRAS.find((r) => r.re.test(q));
   let id = acha ? acha.id : null;
   // "pagar R$ 200 a mais": o número com a ideia de pagar mais vira simulação
-  if (extra && /mais|extra|sobr|adiant|antecip/.test(q)) id = "quitar";
+  if (id !== "cabe" && extra && /mais|extra|sobr|adiant|antecip/.test(q)) id = "quitar";
   switch (id) {
+    case "cabe": return analisarCabe(dados, hoje, extra);
+    case "vence": return analisarVencimentos(dados, hoje);
     case "quitar": return analisarQuitar(dados, extra && /mais|extra|sobr|adiant|antecip/.test(q) ? extra : 0);
     case "fim": return analisarFim(dados);
     case "imprev": return analisarImprevistos(dados, hoje);
@@ -256,9 +333,9 @@ export function responder(pergunta, dados, hoje = hojeIso()) {
     default: return {
       titulo: "Não entendi bem",
       blocos: [dica("info", "Ainda sou um assistente simples e entendo estes assuntos. Toque em um deles ou escreva algo parecido.")],
-      sugestoes: [SUG.mes, SUG.quitar, SUG.fim, SUG.resumo, SUG.imprev, SUG.gasta]
+      sugestoes: [SUG.vence, SUG.cabe, SUG.quitar, SUG.fim, SUG.mes, SUG.gasta]
     };
   }
 }
 
-export const SUGESTOES_INICIAIS = [SUG.resumo, SUG.mes, SUG.quitar, SUG.fim, SUG.imprev, SUG.gasta];
+export const SUGESTOES_INICIAIS = [SUG.vence, SUG.cabe, SUG.gasta, SUG.quitar, SUG.fim, SUG.mes];

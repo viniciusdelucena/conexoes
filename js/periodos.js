@@ -11,6 +11,8 @@
 //   - conta "parcelada" (cartão, empréstimo...) guarda parcelas: [{ id, nome, valorCentavos, total, mesInicio: "AAAA-MM", pagasAntes }].
 //     O valor dela no período é a soma das parcelas que vencem naquele mês. Marcar a conta como paga num período
 //     paga as parcelas daquele mês. É daí que a aba Dívidas tira o andamento (derivarDividas).
+//   - parcela adiantada: it.adiantadas = [{ k, em: "AAAA-MM" }] são as parcelas k escolhidas para pagar antes do vencimento, em "em".
+//     Elas saem de Contas nos meses em que venceriam e contam como pagas nas Dívidas; as outras seguem o fluxo normal.
 
 import { h, somarMeses, diffMeses } from "./util.js";
 import { icone } from "./icones.js";
@@ -117,12 +119,22 @@ export function dataDaConta(c, p) {
   return null;
 }
 
-// Parcelas de uma conta parcelada que vencem no mês ym: [{ it, k }]
+// Parcelas adiantadas de uma parcela: Map(k -> mês em que foi adiantada). Só vale k entre a primeira em aberto e a última.
+export function adiantadasDe(it) {
+  const mapa = new Map();
+  for (const a of it.adiantadas || []) {
+    const k = Number(a && a.k);
+    if (Number.isInteger(k) && k > (it.pagasAntes || 0) && k <= it.total && !mapa.has(k)) mapa.set(k, a.em || null);
+  }
+  return mapa;
+}
+
+// Parcelas de uma conta parcelada que vencem no mês ym: [{ it, k }]. As adiantadas não entram: já foram pagas.
 export function parcelasDoMes(c, ym) {
   const lista = [];
   for (const it of c.parcelas || []) {
     const k = diffMeses(it.mesInicio, ym) + 1;
-    if (k >= 1 && k <= it.total) lista.push({ it, k });
+    if (k >= 1 && k <= it.total && !adiantadasDe(it).has(k)) lista.push({ it, k });
   }
   return lista;
 }
@@ -190,23 +202,49 @@ export function calcularPeriodo(p, { contas, periodos, gastos = [], feriados = [
 
 // ---------- Dívidas: derivadas das contas parceladas ----------
 // Cada parcela de uma conta parcelada vira uma "dívida" para a aba Dívidas (que só acompanha o andamento).
-// Parcelas até pagasAntes já estavam pagas; as seguintes estão pagas quando a conta foi marcada como paga no período em que vencem.
+// Parcelas até pagasAntes já estavam pagas; as seguintes estão pagas quando a conta foi marcada como paga no período em que vencem
+// ou quando foram adiantadas (it.adiantadas).
+
+// Quais parcelas de it estão pagas no fluxo normal (antes do cadastro ou marcadas em Contas) e quais foram adiantadas.
+export function situacaoDaParcela(c, it, periodos) {
+  const adiantadas = adiantadasDe(it);
+  const normais = new Set();
+  for (let k = 1; k <= it.total; k++) {
+    if (adiantadas.has(k)) continue;
+    if (k <= (it.pagasAntes || 0)) { normais.add(k); continue; }
+    const ym = somarMeses(it.mesInicio, k - 1);
+    if ((periodos || []).some((p) => p.pagas && p.pagas[c.id] === true && (dataDaConta(c, p) || "").slice(0, 7) === ym)) normais.add(k);
+  }
+  return { normais, adiantadas };
+}
+
+// "6/7 e 7/7", "5/7 a 9/12", "3/7, 6/7 e 7/7": junta parcelas seguidas para o texto não ficar enorme.
+export function faixaParcelas(ks, total) {
+  const ord = [...ks].sort((a, b) => a - b);
+  const partes = [];
+  for (let i = 0; i < ord.length;) {
+    let j = i;
+    while (j + 1 < ord.length && ord[j + 1] === ord[j] + 1) j++;
+    if (j - i >= 2) partes.push(`${ord[i]}/${total} a ${ord[j]}/${total}`);
+    else for (let n = i; n <= j; n++) partes.push(`${ord[n]}/${total}`);
+    i = j + 1;
+  }
+  return partes.length > 1 ? `${partes.slice(0, -1).join(", ")} e ${partes[partes.length - 1]}` : (partes[0] || "");
+}
+
 export function derivarDividas(contas, periodos) {
   const saida = [];
   for (const c of contas || []) {
     if (c.tipo !== "parcelada") continue;
     const lista = c.parcelas || [];
     for (const it of lista) {
-      const pagas = [];
-      for (let k = 1; k <= it.total; k++) {
-        if (k <= (it.pagasAntes || 0)) { pagas.push(k); continue; }
-        const ym = somarMeses(it.mesInicio, k - 1);
-        if ((periodos || []).some((p) => p.pagas && p.pagas[c.id] === true && (dataDaConta(c, p) || "").slice(0, 7) === ym)) pagas.push(k);
-      }
+      const { normais, adiantadas } = situacaoDaParcela(c, it, periodos);
+      const pagas = [...new Set([...normais, ...adiantadas.keys()])].sort((a, b) => a - b);
       saida.push({
         id: `${c.id}:${it.id}`, contaId: c.id,
         nome: lista.length > 1 ? it.nome : c.nome, grupo: lista.length > 1 ? c.nome : null,
         valorCentavos: it.valorCentavos, totalParcelas: it.total, mesInicio: it.mesInicio, pagas,
+        adiantadas: [...adiantadas].map(([k, em]) => ({ k, em })).sort((a, b) => a.k - b.k),
         diaVencimento: c.dia || null
       });
     }

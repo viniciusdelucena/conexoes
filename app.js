@@ -33,7 +33,18 @@ document.querySelectorAll(".folha-painel").forEach((p) => {
 // ---------- Utilidades de tela ----------
 configurarLogo();
 $("btn-simular-conexao").addEventListener("click", () => backend.simularParceiro && backend.simularParceiro());
-assistenteUI.configurar({});
+assistenteUI.configurar({
+  irPara: (pagina) => abrirPagina(pagina),
+  novoPeriodo: () => { abrirPagina("contas"); contasUI.novoPeriodo(); },
+  marcarPaga: (periodoId, contaId, paga) => backend.salvarPaga(casaId, periodoId, contaId, paga),
+  aviso: (msg) => aviso(msg),
+  aoResumo: ({ n, alerta }) => {
+    const aba = document.querySelector('.aba[data-pagina="assistente"]');
+    if (!aba) return;
+    if (n) aba.setAttribute("data-ponto", alerta ? "alerta" : "atencao"); else aba.removeAttribute("data-ponto");
+    aba.setAttribute("aria-label", n ? `Assistente, ${n} ${n === 1 ? "aviso" : "avisos"}` : "Assistente");
+  }
+});
 const TELAS = ["tela-login", "tela-casa"];
 
 // A tela de abertura fica por cima de tudo (position: fixed) e só se dissolve quando a tela seguinte já está pronta por baixo.
@@ -357,8 +368,8 @@ function entrarNoApp(id, recemEntrou = false) {
   cancelarFeriados = backend.observarFeriados(id, (m) => contasUI.receberFeriados(m), falhou);
   cancelarGastos = backend.observarGastos(id, (l) => { contasUI.receberGastos(l); gastosUI.receberGastos(l); assistenteUI.receberGastos(l); chegou("gastos"); }, falhou);
   cancelarMeses = backend.observarMeses(id, (m) => { contasUI.receberMeses(m); gastosUI.receberMeses(m); dividasUI.receberMeses(m); assistenteUI.receberMeses(m); chegou("meses"); }, falhou);
-  cancelarInvest = backend.observarInvestimentos(id, (l) => { investUI.receberInvestimentos(l); chegou("invest"); }, falhou);
-  cancelarMetas = backend.observarMetas(id, (l) => investUI.receberMetas(l), falhou);
+  cancelarInvest = backend.observarInvestimentos(id, (l) => { investUI.receberInvestimentos(l); assistenteUI.receberInvestimentos(l); chegou("invest"); }, falhou);
+  cancelarMetas = backend.observarMetas(id, (l) => { investUI.receberMetas(l); assistenteUI.receberMetas(l); }, falhou);
   abrirPagina(paginaAtual);
 }
 
@@ -401,7 +412,8 @@ function mostrarResumoDividas(r) {
 dividasUI.configurar({
   aoResumo: mostrarResumoDividas,
   abrirConta: (id) => { abrirPagina("contas"); contasUI.abrirContaPorId(id); },
-  irParaContas: () => abrirPagina("contas")
+  irParaContas: () => abrirPagina("contas"),
+  adiantar: (id) => contasUI.abrirAdiantar(id)
 });
 
 // Preferência da casa: mostrar o valor por dia útil (desligada por padrão).

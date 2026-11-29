@@ -4,7 +4,7 @@
 //   { id, nome, tipo: "fixa" | "variavel" | "parcelada", valorCentavos, inicio, fim, dia, parcelas? }
 // É aqui que se marca o que foi pago. A aba Dívidas só lê as parcelas das contas parceladas.
 
-import { $, h, reais, animarValor, animarLargura, paraCampo, parseReais, nomeMes, NOMES_MESES, somarMeses } from "./util.js";
+import { $, h, reais, animarValor, animarLargura, paraCampo, parseReais, nomeMes, NOMES_MESES, somarMeses, mesAtual, mesCurto } from "./util.js";
 import { icone } from "./icones.js";
 import {
   feriadosNacionaisCalculados, buscarFeriadosApi, feriadosDoMes, diasUteisDoMes,
@@ -13,7 +13,8 @@ import {
 import {
   hojeIso, somarDias, somarMesesData, diasEntre, mesesEntre, dataCurta, rotuloPeriodo,
   listaPeriodos, periodoDeHoje, periodoSeguinte, periodoContem, selecao, resolverSelecionado,
-  tetoDoPeriodo, calcularPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento
+  tetoDoPeriodo, calcularPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento,
+  situacaoDaParcela, adiantadasDe
 } from "./periodos.js";
 import { esqueletoPagina } from "./esqueleto.js";
 
@@ -28,6 +29,7 @@ export function configurarContas(contexto) {
   let contaForm = null;      // conta aberta no cadastro (null = nova)
   let tipoForm = "fixa";
   let valorAlvo = null;      // { conta, alterada } da folha de valor
+  let adiantarAlvo = null;   // { conta, linhas } da folha de adiantar parcelas
   let periodoAlvo = null;    // período aberto na folha (null = novo)
   let confirmandoExclusao = false;
   let confirmandoPeriodo = false;
@@ -289,7 +291,12 @@ export function configurarContas(contexto) {
       const tipo = i.conta.tipo;
       const venc = temVencimento(i.conta) ? `vence ${dataCurta(i.data)}` : "sem dia de vencimento";
       let resto;
-      if (tipo === "parcelada") resto = i.parcelas.map((x) => `${x.it.nome} ${x.k}/${x.it.total}`).join(" · ");
+      if (tipo === "parcelada") {
+        resto = i.parcelas.map((x) => {
+          const adiantadas = adiantadasDe(x.it).size;
+          return `${x.it.nome} ${x.k}/${x.it.total}${adiantadas ? ` (${adiantadas} ${adiantadas === 1 ? "adiantada" : "adiantadas"})` : ""}`;
+        }).join(" · ");
+      }
       else if (i.estimada) resto = [h("span", { class: "chip atencao" }, "Estimada"), " toque para informar"];
       else if (tipo === "fixa") resto = i.alterada ? "valor ajustado só neste período" : "todo mês";
       else resto = "valor informado";
@@ -380,12 +387,13 @@ export function configurarContas(contexto) {
   }
 
   // ----- Folhas (formulários que sobem de baixo) -----
-  const FOLHAS = ["folha-conta", "folha-valor", "folha-teto", "folha-feriado", "folha-periodo"];
+  const FOLHAS = ["folha-conta", "folha-valor", "folha-teto", "folha-feriado", "folha-periodo", "folha-adiantar"];
   function fecharFolhas() {
     FOLHAS.forEach((id) => { $(id).hidden = true; });
     contaForm = null;
     valorAlvo = null;
     periodoAlvo = null;
+    adiantarAlvo = null;
   }
   function mostrarErro(id, msg) {
     const el = $(id);
@@ -519,9 +527,12 @@ export function configurarContas(contexto) {
     const derivadas = derivarDividas([c], periodos());
     for (const pc of c.parcelas || []) {
       const d = derivadas.find((x) => x.id === `${c.id}:${pc.id}`);
-      const pagas = d ? d.pagas.length : (pc.pagasAntes || 0);
+      // "Já pagas" conta só as pagas no fluxo normal: as adiantadas ficam guardadas à parte (folha Adiantar parcelas).
+      const adiantadas = new Set(d ? d.adiantadas.map((a) => a.k) : []);
+      const normais = d ? d.pagas.filter((k) => !adiantadas.has(k)) : [];
+      const pagas = d ? normais.length : (pc.pagasAntes || 0);
       let primeira = 1;
-      while (d && d.pagas.includes(primeira)) primeira++;
+      while (d && normais.includes(primeira)) primeira++;
       adicionarLinhaParcela(pc, pagas, somarMeses(pc.mesInicio, primeira - 1));
     }
   }
@@ -584,7 +595,10 @@ export function configurarContas(contexto) {
       } else {
         // Novo, ou corrigiu as pagas: a próxima parcela em aberto cai no mês de referência.
         const referencia = L.pc ? L.proximaMes : base;
-        lista.push({ id: L.pc ? L.pc.id : idCurto(), nome, valorCentavos, total, mesInicio: somarMeses(referencia, -pagas), pagasAntes: pagas });
+        const nova = { id: L.pc ? L.pc.id : idCurto(), nome, valorCentavos, total, mesInicio: somarMeses(referencia, -pagas), pagasAntes: pagas };
+        const guardadas = L.pc ? (L.pc.adiantadas || []).filter((a) => a.k > pagas && a.k <= total) : [];
+        if (guardadas.length) nova.adiantadas = guardadas;
+        lista.push(nova);
       }
     }
     return { lista };
@@ -630,6 +644,126 @@ export function configurarContas(contexto) {
     fecharFolhas();
     contexto.aviso("Conta excluída de todos os períodos");
     executar(() => backend().excluirConta(casa(), id));
+  }
+
+  // ----- Adiantar parcelas -----
+  // Uma tabela com as parcelas em aberto de cada dívida: marca-se as que serão pagas antes do vencimento. As marcadas saem de
+  // Contas nos meses em que venceriam; as desmarcadas (como a do mês) continuam no checklist. Fica em parcela.adiantadas.
+  const mesDaParcela = (it, k) => somarMeses(it.mesInicio, k - 1);
+  const mesmasMarcas = (a, b) => a.size === b.size && [...a].every((k) => b.has(k));
+
+  function abrirAdiantar(id) {
+    const c = contas.find((x) => x.id === id);
+    if (!c || c.tipo !== "parcelada") return;
+    const lista = periodos();
+    const linhas = [];
+    for (const it of c.parcelas || []) {
+      const sit = situacaoDaParcela(c, it, lista);
+      const abertas = [];
+      for (let k = 1; k <= it.total; k++) if (!sit.normais.has(k)) abertas.push(k); // as já adiantadas entram, marcadas
+      if (!abertas.length) continue; // tudo pago no fluxo normal
+      const antes = new Set(sit.adiantadas.keys());
+      linhas.push({ it, abertas, antes, marcadas: new Set(antes) });
+    }
+    if (!linhas.length) { contexto.aviso("As parcelas desta conta já estão todas pagas"); return; }
+    fecharFolhas();
+    // "Parcela do mês" é a que cai no período aberto em Contas (num período de 20/11 a 19/12 com vencimento dia 5, é a de dezembro).
+    const pAtual = periodoAtual();
+    const dataAtual = pAtual ? dataDaConta(c, pAtual) : null;
+    adiantarAlvo = { conta: c, linhas, mesPeriodo: dataAtual ? dataAtual.slice(0, 7) : mesAtual() };
+    mostrarErro("erro-adiantar", "");
+    $("adiantar-conta").textContent = c.nome;
+    $("adiantar-blocos").replaceChildren(...linhas.map((L) => blocoAdiantar(L, linhas.length > 1, adiantarAlvo.mesPeriodo)));
+    atualizarResumoAdiantar();
+    $("folha-adiantar").hidden = false;
+  }
+
+  // Uma parcela dentro da folha: cabeçalho, tabela com uma linha por mês em aberto e o aviso da parcela do mês.
+  function blocoAdiantar(L, comNome, mesPeriodo) {
+    const { it } = L;
+    const kMes = L.abertas.find((k) => mesDaParcela(it, k) === mesPeriodo);
+    const todas = h("input", { type: "checkbox", class: "ad-chk", "aria-label": `Marcar todas as parcelas${comNome ? ` de ${it.nome}` : ""}` });
+    const aviso = h("p", { class: "ad-aviso", hidden: true });
+    const caixas = new Map();
+    const linhasDom = L.abertas.map((k) => {
+      const ym = mesDaParcela(it, k);
+      const caixa = h("input", { type: "checkbox", class: "ad-chk", "aria-label": `Parcela ${k} de ${it.total}, ${mesCurto(ym)}` });
+      caixa.checked = L.marcadas.has(k);
+      caixas.set(k, caixa);
+      caixa.addEventListener("change", () => {
+        if (caixa.checked) L.marcadas.add(k); else L.marcadas.delete(k);
+        atualizar();
+        atualizarResumoAdiantar();
+      });
+      return h("label", { class: "ad-lin" },
+        caixa,
+        h("span", { class: "ad-mes" },
+          h("strong", {}, mesCurto(ym)),
+          k === kMes ? h("em", { class: "ad-tag" }, "do mês") : null,
+          h("small", {}, `parcela ${k}/${it.total}`)),
+        h("span", { class: "ad-valor" }, reais(it.valorCentavos)));
+    });
+    function atualizar() {
+      for (const [k, caixa] of caixas) caixa.closest(".ad-lin").classList.toggle("marcada", L.marcadas.has(k));
+      todas.checked = L.marcadas.size === L.abertas.length;
+      todas.indeterminate = L.marcadas.size > 0 && L.marcadas.size < L.abertas.length;
+      const tiraDoMes = kMes != null && L.marcadas.has(kMes) && !L.antes.has(kMes);
+      aviso.hidden = !tiraDoMes;
+      aviso.textContent = tiraDoMes ? `Isso também tira a parcela do mês (${kMes}/${it.total}) de Contas.` : "";
+    }
+    todas.addEventListener("change", () => {
+      L.marcadas.clear();
+      if (todas.checked) for (const k of L.abertas) L.marcadas.add(k);
+      for (const [k, caixa] of caixas) caixa.checked = L.marcadas.has(k);
+      atualizar();
+      atualizarResumoAdiantar();
+    });
+    atualizar();
+
+    return h("section", { class: "ad-bloco" },
+      comNome ? h("h3", { class: "ad-nome" }, it.nome) : null,
+      h("p", { class: "ad-sub" }, `${L.abertas.length} ${L.abertas.length === 1 ? "parcela em aberto" : "parcelas em aberto"} · ${reais(it.valorCentavos)} cada`),
+      h("div", { class: "ad-tab" },
+        h("label", { class: "ad-cab" }, todas, h("span", {}, "Marcar todas"), h("span", { class: "ad-valor" }, "Valor")),
+        h("div", { class: "ad-corpo" }, linhasDom)),
+      aviso);
+  }
+
+  function atualizarResumoAdiantar() {
+    if (!adiantarAlvo) return;
+    let mais = 0, menos = 0, valorMais = 0, valorMenos = 0;
+    for (const L of adiantarAlvo.linhas) {
+      for (const k of L.marcadas) if (!L.antes.has(k)) { mais++; valorMais += L.it.valorCentavos; }
+      for (const k of L.antes) if (!L.marcadas.has(k)) { menos++; valorMenos += L.it.valorCentavos; }
+    }
+    const plural = (n) => (n === 1 ? "1 parcela" : `${n} parcelas`);
+    const partes = [];
+    if (mais) partes.push(`Pagar agora ${reais(valorMais)} (${plural(mais)}). Saem de Contas.`);
+    if (menos) partes.push(`Voltam para Contas: ${plural(menos)} (${reais(valorMenos)}).`);
+    $("adiantar-resumo").textContent = partes.join(" ") || "Marque as parcelas que quer adiantar.";
+    $("btn-adiantar-ok").disabled = !mais && !menos;
+  }
+
+  function salvarAdiantar() {
+    if (!adiantarAlvo) return;
+    const { conta, linhas } = adiantarAlvo;
+    if (linhas.every((L) => mesmasMarcas(L.marcadas, L.antes))) return fecharFolhas();
+    const porId = new Map(linhas.map((L) => [L.it.id, L]));
+    const em = mesAtual();
+    let saldo = 0;
+    const parcelas = (conta.parcelas || []).map((it) => {
+      const L = porId.get(it.id);
+      if (!L || mesmasMarcas(L.marcadas, L.antes)) return it;
+      saldo += L.marcadas.size - L.antes.size;
+      const { adiantadas, ...resto } = it;
+      const antes = adiantadasDe(it);
+      const nova = [...L.marcadas].sort((a, b) => a - b).map((k) => ({ k, em: antes.get(k) || em }));
+      return nova.length ? { ...resto, adiantadas: nova } : resto;
+    });
+    const dados = { nome: conta.nome, tipo: conta.tipo, valorCentavos: conta.valorCentavos, inicio: conta.inicio, fim: conta.fim ?? null, dia: conta.dia ?? null, parcelas };
+    fecharFolhas();
+    contexto.aviso(saldo > 0 ? (saldo === 1 ? "Parcela adiantada" : "Parcelas adiantadas") : "Adiantamento atualizado");
+    executar(() => backend().salvarConta(casa(), conta.id, dados));
   }
 
   // Valor da conta neste período
@@ -784,6 +918,7 @@ export function configurarContas(contexto) {
   $("form-conta").addEventListener("submit", (e) => { e.preventDefault(); salvarConta(); });
   $("form-valor").addEventListener("submit", (e) => { e.preventDefault(); salvarValor(); });
   $("form-teto").addEventListener("submit", (e) => { e.preventDefault(); salvarTeto(); });
+  $("form-adiantar").addEventListener("submit", (e) => { e.preventDefault(); salvarAdiantar(); });
   $("form-periodo").addEventListener("submit", (e) => { e.preventDefault(); salvarPeriodo(); });
   $("btn-excluir-periodo").addEventListener("click", excluirPeriodo);
   $("btn-excluir-conta").addEventListener("click", excluirConta);
@@ -804,6 +939,7 @@ export function configurarContas(contexto) {
     receberDividasAntigas(lista) { dividasAntigas = lista || []; renderizar(); },
     contas() { return contas; },
     abrirContaPorId(id) { const c = contas.find((x) => x.id === id); if (c) abrirConta(c); },
+    abrirAdiantar(id) { abrirAdiantar(id); },
     novoPeriodo() { abrirPeriodo(null); },
     editarPeriodo(p) { abrirPeriodo(p); },
     atualizar() { renderizar(); },
