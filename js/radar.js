@@ -114,9 +114,10 @@ function regrasTeto(c) {
   if (!per) return [];
   const t = resumoTetoPeriodo(per, lista, dados.gastos, hoje);
   if (!(t.teto > 0)) return [];
-  const decorridos = diasEntre(per.inicio, hoje) + 1;
-  const total = diasEntre(per.inicio, per.fim) + 1;
-  const diasRest = Math.max(0, diasEntre(hoje, per.fim));
+  const ciclo = t.p; // o período ou, com a fatura ligada, a fatura de hoje
+  const decorridos = diasEntre(ciclo.inicio, hoje) + 1;
+  const total = diasEntre(ciclo.inicio, ciclo.fim) + 1;
+  const diasRest = Math.max(0, diasEntre(hoje, ciclo.fim));
   const ritmo = t.gasto / decorridos;
   const projecao = Math.round(ritmo * total);
   const acao = irPara("Ver gastos", "teto");
@@ -158,7 +159,7 @@ function regrasTeto(c) {
     return [{
       id: `teto-ok:${per.id}`, tom: "ok", prio: 15,
       titulo: "Imprevistos sob controle",
-      detalhe: `Você ainda tem ${reais(t.restante)}${t.porDia !== null ? `, ou ${reais(t.porDia)} por dia até ${dataCurta(per.fim)}` : ""}.`,
+      detalhe: `Você ainda tem ${reais(t.restante)}${t.porDia !== null ? `, ou ${reais(t.porDia)} por dia até ${dataCurta(ciclo.fim)}` : ""}.`,
       porque: `Ritmo de ${reais(Math.round(ritmo))} por dia; mantido, o período fecha em ${reais(projecao)} de um limite de ${reais(t.teto)}.`,
       acao, evidencia: ver([kp("Gasto até hoje", reais(t.gasto), plural(decorridos, "dia", "dias")), kp("Projeção", reais(projecao), "no fim do período", "ok"), kp("Limite", reais(t.teto), `resta ${reais(t.restante)}`)])
     }];

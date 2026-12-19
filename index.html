@@ -569,13 +569,34 @@
     <div class="folha-fundo" data-fechar></div>
     <form id="form-teto" class="folha-painel" novalidate aria-labelledby="teto-titulo">
       <div class="folha-alca" aria-hidden="true"></div>
-      <h2 id="teto-titulo">Limite e vencimento dos imprevistos</h2>
+      <h2 id="teto-titulo">Limite e fatura dos imprevistos</h2>
       <label for="ctt-valor" id="teto-rotulo">Limite (R$)</label>
       <input id="ctt-valor" type="text" inputmode="decimal" placeholder="500,00" autocomplete="off">
-      <label for="ctt-dia">Dia do vencimento (opcional)</label>
-      <input id="ctt-dia" type="text" inputmode="numeric" maxlength="2" placeholder="Ex.: 20" autocomplete="off">
-      <p class="sub pequeno dica">Vale a partir deste período e continua nos seguintes até você mudar de novo.</p>
+      <p id="teto-dica" class="sub pequeno dica">Vale a partir deste período e continua nos seguintes até você mudar de novo.</p>
+      <div class="duas-colunas">
+        <div><label for="ctt-fecha">Fatura fecha no dia</label><input id="ctt-fecha" type="text" inputmode="numeric" maxlength="2" placeholder="Ex.: 26" autocomplete="off"></div>
+        <div><label for="ctt-dia">Vence no dia</label><input id="ctt-dia" type="text" inputmode="numeric" maxlength="2" placeholder="Ex.: 5" autocomplete="off"></div>
+      </div>
+      <p class="sub pequeno dica">Opcional. Com os dois dias, os imprevistos funcionam como fatura de cartão: os gastos de um fechamento ao outro vencem juntos e entram em Contas no período em que vencem.</p>
       <p id="erro-teto" class="erro" role="alert" hidden></p>
+      <div class="folha-acoes">
+        <button type="button" class="btn" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primario">Salvar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Imprevistos: fechamento de uma fatura -->
+  <div id="folha-fatura" class="folha" hidden>
+    <div class="folha-fundo" data-fechar></div>
+    <form id="form-fatura" class="folha-painel" novalidate aria-labelledby="fatura-titulo">
+      <div class="folha-alca" aria-hidden="true"></div>
+      <h2 id="fatura-titulo">Fechamento desta fatura</h2>
+      <label for="fat-data" id="fat-rotulo">Dia em que a fatura fecha</label>
+      <input id="fat-data" type="date">
+      <p class="sub pequeno dica">Use quando o cartão fechar noutro dia só neste mês (por exemplo 29 em vez de 26). As outras faturas continuam no dia de sempre.</p>
+      <button type="button" id="btn-fat-padrao" class="btn-sutil" hidden>Voltar ao dia padrão</button>
+      <p id="erro-fatura" class="erro" role="alert" hidden></p>
       <div class="folha-acoes">
         <button type="button" class="btn" data-fechar>Cancelar</button>
         <button type="submit" class="btn primario">Salvar</button>
@@ -613,7 +634,7 @@
       <input id="gt-data" type="date">
       <button type="button" id="btn-gasto-proximo" class="acao-linha" hidden>
         <span class="acao-ico" data-ico="calendario" data-tam="20"></span>
-        <span class="acao-txt"><strong>Mover para o próximo período</strong><small id="gt-prox-txt"></small></span>
+        <span class="acao-txt"><strong id="gt-prox-titulo">Mover para o próximo período</strong><small id="gt-prox-txt"></small></span>
         <span class="acao-seta" data-ico="dir" data-tam="18"></span>
       </button>
       <p id="erro-gasto" class="erro" role="alert" hidden></p>

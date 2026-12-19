@@ -1,8 +1,9 @@
 // Módulo Teto de gastos: lançamentos de gastos imprevistos e saldo do teto do período.
 //
 // Gasto: { id, valorCentavos, descricao, data: "AAAA-MM-DD" }
-// O período (por exemplo 20/10 a 19/11) é o mesmo de Contas. O teto vem do período (periodos.js);
-// o gasto do período é a soma dos lançamentos com data dentro dele.
+// Sem fatura, o período (por exemplo 20/10 a 19/11) é o mesmo de Contas e o teto vem do período (periodos.js).
+// Com a fatura ligada (dia de fechamento e de vencimento), a tela anda de fatura em fatura (por exemplo 26/11 a 25/12,
+// vence 05/01). Em ambos os casos o gasto é a soma dos lançamentos com data dentro do ciclo.
 
 import { estadoVazio } from "./vazio.js";
 import { $, h, reais, animarValor, animarLargura, paraCampo, parseReais } from "./util.js";
@@ -11,27 +12,42 @@ import { diaDaSemana, DIAS_SEMANA } from "./calendario.js";
 import {
   hojeIso, somarDias, somarMesesData, dataCurta, rotuloPeriodo, listaPeriodos, periodoContem,
   periodoSeguinte, selecao, resolverSelecionado, resumoTetoPeriodo, gastosDoPeriodo,
-  totalGastosDoPeriodo, navegacaoPeriodos
+  totalGastosDoPeriodo, navegacaoPeriodos, cicloDeFatura, listaFaturas, fatura
 } from "./periodos.js";
 import { esqueletoPagina } from "./esqueleto.js";
 
 export const resumoTeto = resumoTetoPeriodo;
 
-// contexto: { obterBackend, obterCasaId, aviso, editarTeto(), novoPeriodo(), editarPeriodo(p), aoPeriodo(), aoResumo(resumo | null) }
+// contexto: { obterBackend, obterCasaId, aviso, editarTeto(fatura | null), novoPeriodo(), editarPeriodo(p), aoPeriodo(), aoResumo(resumo | null) }
 export function configurarGastos(contexto) {
   let meses = {};
   let gastos = [];
   const pronto = { meses: false, gastos: false };
   let alvo = null; // gasto aberto na folha (null = novo)
+  const selFatura = { id: null }; // fatura escolhida (a seleção de período é a mesma de Contas)
+  let faturaAlvo = null; // fatura cujo fechamento está sendo mudado
 
   const backend = () => contexto.obterBackend();
   const casa = () => contexto.obterCasaId();
   const periodos = () => listaPeriodos(meses);
+  // Ciclos da tela: as faturas, com a fatura ligada; senão, os períodos de Contas.
+  const ciclos = () => (cicloDeFatura() ? listaFaturas(periodos(), gastos) : periodos());
+
+  function selecionado(lista) {
+    if (!cicloDeFatura()) return resolverSelecionado(lista);
+    let f = lista.find((x) => x.id === selFatura.id);
+    if (!f) {
+      f = lista.find((x) => periodoContem(x, hojeIso())) || lista[lista.length - 1] || null;
+      selFatura.id = f ? f.id : null;
+    }
+    return f;
+  }
 
   const falha = (e) => { console.error(e); contexto.aviso("Não foi possível salvar. Confira a conexão e as regras do Firestore."); };
   const executar = (fn) => Promise.resolve().then(fn).catch(falha);
 
   function escolher(id) {
+    if (cicloDeFatura()) { selFatura.id = id; renderizar(); return; }
     selecao.id = id;
     renderizar();
     if (contexto.aoPeriodo) contexto.aoPeriodo();
@@ -45,17 +61,25 @@ export function configurarGastos(contexto) {
       contexto.aoResumo(null);
       return;
     }
-    const lista = periodos();
-    const p = resolverSelecionado(lista);
+    const lista = ciclos();
+    const p = selecionado(lista);
     const hoje = lista.find((x) => periodoContem(x, hojeIso()));
-    contexto.aoResumo(hoje ? resumoTetoPeriodo(hoje, lista, gastos) : { semPeriodo: true });
-    const nav = navegacaoPeriodos({
-      periodos: lista, sel: p, aoEscolher: escolher,
-      aoNovo: () => contexto.novoPeriodo(), aoEditar: (x) => contexto.editarPeriodo(x)
-    });
+    contexto.aoResumo(hoje ? resumoTetoPeriodo(hoje, periodos(), gastos) : { semPeriodo: true });
+    const nav = cicloDeFatura()
+      ? navegacaoPeriodos({
+        periodos: lista, sel: p, aoEscolher: escolher, aoEditar: abrirFechamento,
+        textos: {
+          nome: "fatura", artigo: "a", proximo: "Próxima fatura", editar: "Mudar o fechamento desta fatura",
+          dica: (f) => `${periodoContem(f, hojeIso()) ? "Fatura aberta" : hojeIso() < f.inicio ? "Fatura futura" : "Fatura fechada"} · vence ${dataCurta(f.vence)}`
+        }
+      })
+      : navegacaoPeriodos({
+        periodos: lista, sel: p, aoEscolher: escolher,
+        aoNovo: () => contexto.novoPeriodo(), aoEditar: (x) => contexto.editarPeriodo(x)
+      });
     if (!p) { caixa.replaceChildren(nav); return; }
-    const r = resumoTetoPeriodo(p, lista, gastos);
-    caixa.replaceChildren(nav, resumo(r), acoes(), ...excesso(r, lista), lista_(p));
+    const r = resumoTetoPeriodo(p, periodos(), gastos);
+    caixa.replaceChildren(nav, resumo(r), acoes(p), ...excesso(r, lista), lista_(p));
   }
 
   function resumo(r) {
@@ -73,13 +97,13 @@ export function configurarGastos(contexto) {
         meta("Limite", reais(r.teto)),
         meta(`Gasto · ${r.teto > 0 ? Math.round((r.gasto / r.teto) * 100) : 0}%`, reais(r.gasto)),
         meta("Vence", r.vence ? dataCurta(r.vence) : "não definido"),
-        r.porDia !== null ? meta("Por dia até o fim do período", reais(r.porDia)) : null));
+        r.porDia !== null ? meta(`Por dia até o fim ${cicloDeFatura() ? "da fatura" : "do período"}`, reais(r.porDia)) : null));
   }
 
-  function acoes() {
+  function acoes(p) {
     return h("div", { class: "gt-acoes" },
       h("button", { class: "btn primario", type: "button", onclick: () => abrirGasto(null) }, "+ Lançar gasto"),
-      h("button", { class: "btn gt-editar", type: "button", onclick: () => contexto.editarTeto() },
+      h("button", { class: "btn gt-editar", type: "button", onclick: () => contexto.editarTeto(p.fatura ? p : null) },
         h("span", { class: "gt-editar-ico", html: icone("editar", 16) }), "Editar limite"));
   }
 
@@ -117,9 +141,9 @@ export function configurarGastos(contexto) {
     executar(() => backend().excluirGasto(casa(), levado.id));
   }
 
-  // Move um gasto para o período seguinte, no mesmo dia do mês seguinte (ou no primeiro dia do período, se não couber).
+  // Move um gasto para o ciclo seguinte (período ou fatura), no mesmo dia do mês seguinte (ou na ponta do ciclo, se não couber).
   function destinoDoGasto(g) {
-    const lista = periodos();
+    const lista = ciclos();
     const atual = lista.find((q) => periodoContem(q, g.data));
     const prox = atual ? proximoDe(atual, lista) : null;
     let data = somarMesesData(g.data, 1);
@@ -142,20 +166,53 @@ export function configurarGastos(contexto) {
     if (!doPeriodo.length) {
       return estadoVazio({
         ilustracao: "teto",
-        titulo: "Nenhum gasto neste período",
+        titulo: `Nenhum gasto ${cicloDeFatura() ? "nesta fatura" : "neste período"}`,
         texto: "Use o botão acima para lançar gastos imprevistos, como farmácia, lanche e conserto. Eles saem do limite de imprevistos."
       });
     }
     return h("article", { class: "cartao ct-secao" },
-      h("header", { class: "ct-topo" }, h("h3", {}, "Gastos do período"), h("span", { class: "ct-subtotal" }, reais(totalGastosDoPeriodo(p, gastos)))),
+      h("header", { class: "ct-topo" }, h("h3", {}, `Gastos ${cicloDeFatura() ? "da fatura" : "do período"}`), h("span", { class: "ct-subtotal" }, reais(totalGastosDoPeriodo(p, gastos)))),
       h("ul", { class: "ct-lista" }, doPeriodo.map((g) => h("li", {},
         h("button", { class: "ct-linha", type: "button", onclick: () => abrirGasto(g) },
           h("span", { class: "ct-ico", html: icone("teto", 20) }),
           h("span", { class: "ct-info" },
             h("span", { class: "ct-nome" }, g.descricao || "Gasto"),
-            h("span", { class: "ct-sub" }, `${DIAS_SEMANA[diaDaSemana(g.data)]}, ${dataCurta(g.data)}` + (g.excessoDe ? " · levado do período anterior" : ""))),
+            h("span", { class: "ct-sub" }, `${DIAS_SEMANA[diaDaSemana(g.data)]}, ${dataCurta(g.data)}` + (g.excessoDe ? ` · levado ${cicloDeFatura() ? "da fatura" : "do período"} anterior` : ""))),
           h("span", { class: "ct-valor" }, reais(g.valorCentavos)),
           h("span", { class: "ct-seta", html: icone("dir", 16) }))))));
+  }
+
+  // ----- Fechamento de uma fatura (quando o cartão fecha noutro dia, como 29 em vez de 26) -----
+  function erroFatura(msg) { const el = $("erro-fatura"); el.textContent = msg || ""; el.hidden = !msg; }
+  function fecharFatura() { $("folha-fatura").hidden = true; faturaAlvo = null; }
+
+  function abrirFechamento(f) {
+    faturaAlvo = f;
+    erroFatura("");
+    $("fat-rotulo").textContent = `Esta fatura fecha em (o normal é dia ${fatura.fechamento})`;
+    $("fat-data").value = f.fechamento;
+    $("btn-fat-padrao").hidden = !f.fechamentoAjustado;
+    $("btn-fat-padrao").textContent = `Voltar ao dia ${fatura.fechamento}`;
+    $("folha-fatura").hidden = false;
+  }
+
+  function salvarFechamento() {
+    const f = faturaAlvo;
+    if (!f) return;
+    const data = $("fat-data").value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return erroFatura("Escolha a data do fechamento.");
+    if (data.slice(0, 7) !== f.id) return erroFatura("Escolha um dia do mesmo mês do fechamento.");
+    fecharFatura();
+    contexto.aviso("Fechamento da fatura atualizado");
+    executar(() => backend().salvarFatura(casa(), f.id, { fechamento: data }));
+  }
+
+  function voltarFechamentoPadrao() {
+    const f = faturaAlvo;
+    if (!f) return;
+    fecharFatura();
+    contexto.aviso(`A fatura volta a fechar no dia ${fatura.fechamento}`);
+    executar(() => backend().salvarFatura(casa(), f.id, { fechamento: null }));
   }
 
   // ----- Folha de lançamento -----
@@ -168,12 +225,13 @@ export function configurarGastos(contexto) {
     $("gasto-titulo").textContent = g ? "Editar gasto" : "Novo gasto";
     $("gt-valor").value = g ? paraCampo(g.valorCentavos) : "";
     $("gt-desc").value = g ? g.descricao || "" : "";
-    const p = resolverSelecionado(periodos());
+    const p = selecionado(ciclos());
     $("gt-data").value = g ? g.data : (p && periodoContem(p, hojeIso()) ? hojeIso() : p ? p.inicio : hojeIso());
     const botao = $("btn-excluir-gasto");
     botao.hidden = !g;
     $("btn-gasto-proximo").hidden = !g;
-    if (g) { const { data, prox } = destinoDoGasto(g); $("gt-prox-txt").textContent = prox ? `Vai para ${dataCurta(data)}, no período de ${rotuloPeriodo(prox)}` : `Vai para ${dataCurta(data)}`; }
+    $("gt-prox-titulo").textContent = cicloDeFatura() ? "Mover para a próxima fatura" : "Mover para o próximo período";
+    if (g) { const { data, prox } = destinoDoGasto(g); $("gt-prox-txt").textContent = prox ? `Vai para ${dataCurta(data)}, ${cicloDeFatura() ? "na fatura" : "no período"} de ${rotuloPeriodo(prox)}` : `Vai para ${dataCurta(data)}`; }
     $("folha-gasto").hidden = false;
     requestAnimationFrame(() => $("gt-valor").focus());
   }
@@ -184,8 +242,8 @@ export function configurarGastos(contexto) {
     const descricao = $("gt-desc").value.trim();
     if (!(valorCentavos > 0)) return erro("Informe o valor, por exemplo 25,90.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return erro("Escolha a data do gasto.");
-    const per = resolverSelecionado(periodos());
-    if (per && !periodoContem(per, data) && !alvo) return erro(`A data precisa ficar dentro do período (${rotuloPeriodo(per)}).`);
+    const per = selecionado(ciclos());
+    if (per && !periodoContem(per, data) && !alvo) return erro(`A data precisa ficar dentro ${cicloDeFatura() ? "da fatura" : "do período"} (${rotuloPeriodo(per)}).`);
     const id = alvo ? alvo.id : null;
     fechar();
     contexto.aviso(id ? "Gasto atualizado" : "Gasto lançado");
@@ -205,6 +263,10 @@ export function configurarGastos(contexto) {
   $("form-gasto").addEventListener("submit", (e) => { e.preventDefault(); salvar(); });
   $("btn-excluir-gasto").addEventListener("click", excluir);
   $("btn-gasto-proximo").addEventListener("click", moverParaProximoPeriodo);
+  $("folha-fatura").addEventListener("click", (e) => { if (e.target.closest("[data-fechar]")) fecharFatura(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("folha-fatura").hidden) fecharFatura(); });
+  $("form-fatura").addEventListener("submit", (e) => { e.preventDefault(); salvarFechamento(); });
+  $("btn-fat-padrao").addEventListener("click", voltarFechamentoPadrao);
 
   renderizar();
 
@@ -212,7 +274,9 @@ export function configurarGastos(contexto) {
     receberMeses(m) { meses = m; pronto.meses = true; renderizar(); },
     receberGastos(l) { gastos = l; pronto.gastos = true; renderizar(); },
     atualizar() { renderizar(); },
+    receberFatura() { renderizar(); },
+    mostrarFatura(id) { selFatura.id = id; renderizar(); },
     abrirNovo() { abrirGasto(null); },
-    limpar() { meses = {}; gastos = []; pronto.meses = pronto.gastos = false; selecao.id = null; fechar(); renderizar(); }
+    limpar() { meses = {}; gastos = []; pronto.meses = pronto.gastos = false; selecao.id = null; selFatura.id = null; fechar(); fecharFatura(); renderizar(); }
   };
 }

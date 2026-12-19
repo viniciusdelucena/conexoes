@@ -75,6 +75,8 @@ export function receberContas(l) { dados = { ...dados, contas: l || [] }; pronto
 export function receberMeses(m) { dados = { ...dados, meses: m || {} }; pronto.meses = true; agendar(); }
 export function receberGastos(l) { dados = { ...dados, gastos: l || [] }; pronto.gastos = true; agendar(); }
 export function receberInvestimentos(l) { dados = { ...dados, invest: { ...dados.invest, movs: l || [] } }; agendar(); }
+// A fatura dos imprevistos mudou (dias ou ajustes): os avisos e as respostas usam a fatura de hoje.
+export function receberFatura() { agendar(); }
 export function receberMetas(l) { dados = { ...dados, invest: { ...dados.invest, metas: l || [] } }; agendar(); }
 export function limpar() {
   dados = { contas: [], meses: {}, gastos: [], invest: { movs: [], metas: [] } };

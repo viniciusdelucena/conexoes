@@ -281,10 +281,11 @@ export function analisarCabe(dados, hoje, valor) {
   if (!per) return { titulo: "Cabe no limite?", blocos: [dica("info", "Hoje não cai em nenhum período. Crie o período atual em Contas.")], sugestoes: [SUG.mes] };
   const t = resumoTetoPeriodo(per, lista, dados.gastos, hoje);
   if (!(t.teto > 0)) return { titulo: "Cabe no limite?", blocos: [dica("info", "Este período está sem limite de imprevistos. Defina um em Imprevistos para eu comparar.")], sugestoes: [SUG.resumo] };
-  const diasRest = diasEntre(hoje, per.fim) + 1;
+  const fimCiclo = t.p.fim; // fim do período ou, com a fatura ligada, da fatura de hoje
+  const diasRest = diasEntre(hoje, fimCiclo) + 1;
   if (!valor) {
     return { titulo: "Quanto dá para gastar", blocos: [
-      { t: "kpis", itens: [kpi("Sobra do limite", reais(Math.max(0, t.restante)), `de ${reais(t.teto)}`, t.estourou ? "alerta" : "ok"), kpi("Por dia", t.porDia !== null ? reais(t.porDia) : "—", `até ${dataCurta(per.fim)}`, "neutro")] },
+      { t: "kpis", itens: [kpi("Sobra do limite", reais(Math.max(0, t.restante)), `de ${reais(t.teto)}`, t.estourou ? "alerta" : "ok"), kpi("Por dia", t.porDia !== null ? reais(t.porDia) : "—", `até ${dataCurta(fimCiclo)}`, "neutro")] },
       dica("info", "Diga o valor para eu conferir, por exemplo: “Cabe R$ 150?”.")], sugestoes: [SUG.cabe, SUG.imprev] };
   }
   const depois = t.restante - valor;
@@ -295,7 +296,7 @@ export function analisarCabe(dados, hoje, valor) {
       kpi("Sobra hoje", reais(Math.max(0, t.restante)), `de ${reais(t.teto)}`, "neutro"),
       kpi(cabe ? "Depois do gasto" : "Faltaria", reais(Math.abs(depois)), cabe ? (porDiaDepois !== null ? `${reais(porDiaDepois)} por dia` : "") : "acima do limite", cabe ? "ok" : "alerta")] },
     dica(cabe ? "ok" : "alerta", cabe
-      ? `Cabe. Os ${reais(valor)} saem do limite de imprevistos e ainda sobram ${reais(depois)} até ${dataCurta(per.fim)}.`
+      ? `Cabe. Os ${reais(valor)} saem do limite de imprevistos e ainda sobram ${reais(depois)} até ${dataCurta(fimCiclo)}.`
       : `Não cabe no limite de imprevistos: faltariam ${reais(-depois)}. Dá para fazer, mas o limite do período estoura.`),
     p("Considero só o limite de imprevistos. As contas em aberto do período já estão separadas e não entram aqui.")
   ];

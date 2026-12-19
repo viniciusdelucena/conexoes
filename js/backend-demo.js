@@ -79,6 +79,9 @@ export function criarBackendDemo() {
   }
   semearInvestimentos();
   const feriados = {};
+  const faturas = {};
+  const ouvintesFaturas = new Set();
+  const copiaFaturas = () => Object.fromEntries(Object.entries(faturas).map(([k, v]) => [k, { ...v }]));
   const ouvintesFeriados = new Set();
   const ouvintesContas = new Set();
   const ouvintesMeses = new Set();
@@ -191,6 +194,18 @@ export function criarBackendDemo() {
     },
     async excluirMeta(id, metaId) { metas.delete(metaId); notificarMetas(); },
 
+    observarFaturas(id, aoReceber) {
+      ouvintesFaturas.add(aoReceber);
+      setTimeout(() => aoReceber(copiaFaturas()), 150);
+      return () => ouvintesFaturas.delete(aoReceber);
+    },
+    async salvarFatura(id, faturaId, dados) {
+      const f = { ...(faturas[faturaId] || {}) };
+      for (const [k, v] of Object.entries(dados)) { if (v === null) delete f[k]; else f[k] = v; }
+      faturas[faturaId] = f;
+      ouvintesFaturas.forEach((cb) => cb(copiaFaturas()));
+    },
+
     observarFeriados(id, aoReceber) {
       ouvintesFeriados.add(aoReceber);
       setTimeout(() => aoReceber({ ...feriados }), 150);
@@ -211,10 +226,9 @@ export function criarBackendDemo() {
       meses.set(ym, m);
       notificarMeses();
     },
-    async salvarTeto(id, perId, centavos, dia) {
+    async salvarTeto(id, perId, centavos) {
       const m = meses.get(perId) || { valores: {} };
       m.teto = centavos;
-      if (Number.isFinite(dia)) m.tetoDia = dia;
       meses.set(perId, m);
       notificarMeses();
     },

@@ -13,7 +13,7 @@ import {
 import {
   hojeIso, somarDias, somarMesesData, diasEntre, mesesEntre, dataCurta, rotuloPeriodo,
   listaPeriodos, periodoDeHoje, periodoSeguinte, periodoContem, selecao, resolverSelecionado,
-  tetoDoPeriodo, diaTetoDoPeriodo, calcularPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento,
+  tetoDoPeriodo, calcularPeriodo, fatura, totalGastosDoPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento,
   situacaoDaParcela, adiantadasDe
 } from "./periodos.js";
 import { esqueletoPagina } from "./esqueleto.js";
@@ -31,6 +31,7 @@ export function configurarContas(contexto) {
   let valorAlvo = null;      // { conta, alterada } da folha de valor
   let adiantarAlvo = null;   // { conta, linhas } da folha de adiantar parcelas
   let periodoAlvo = null;    // período aberto na folha (null = novo)
+  let faturaDoTeto = null;   // fatura cujo limite está sendo mudado (null = limite do período, sem fatura)
   let confirmandoExclusao = false;
   let confirmandoPeriodo = false;
   let linhasParcela = [];    // editor de parcelas da conta parcelada
@@ -144,7 +145,9 @@ export function configurarContas(contexto) {
       resumo(r, p),
       ...(usarDias ? [calendario(p)] : []),
       secao("Contas do período", r.fixas + r.variaveis + r.parceladas, linhasContas(r), "Nenhuma conta neste período. Use o botão abaixo para adicionar.", legendaTipos(r)),
-      secao("Imprevistos", r.teto, [linhaTeto(r)]),
+      r.faturas
+        ? secao("Imprevistos", r.teto, r.faturas.map((f) => linhaTeto(r, f)), "Nenhuma fatura de imprevistos vence neste período.")
+        : secao("Imprevistos", r.teto, [linhaTeto(r)]),
       h("button", { class: "btn-sutil", type: "button", onclick: () => abrirConta(null) }, "+ Adicionar conta")
     ];
   }
@@ -335,19 +338,22 @@ export function configurarContas(contexto) {
     executar(() => backend().salvarPaga(casa(), p.id, "imprevistos", !r.tetoPago));
   }
 
-  function linhaTeto(r) {
+  // Linha dos imprevistos no checklist: o limite do período ou, com a fatura ligada, a fatura que vence nele (f).
+  function linhaTeto(r, f = null) {
     const pago = r.tetoPago;
+    const vence = f ? f.vence : r.tetoData;
+    const gasto = f ? totalGastosDoPeriodo(f, gastos) : r.gastoTeto;
     return h("div", { class: "ct-item" + (pago ? " paga" : "") },
       h("button", {
         type: "button", class: "chk" + (pago ? " on" : "") + (acabouDeMarcar("imprevistos", pago) ? " acabou" : ""), role: "checkbox",
         "aria-checked": String(pago), "aria-label": "Imprevistos: marcar como pago",
         html: icone("check", 16), onclick: () => marcarTetoPago(r)
       }),
-      h("button", { class: "ct-linha", type: "button", onclick: () => contexto.abrirTetoPagina() },
+      h("button", { class: "ct-linha", type: "button", onclick: () => contexto.abrirTetoPagina(f ? f.id : null) },
         h("span", { class: "ct-info" },
-          h("span", { class: "ct-nome" }, "Limite do período"),
-          h("span", { class: "ct-sub" }, `${r.tetoData ? `vence ${dataCurta(r.tetoData)}` : "sem dia de vencimento"} · Gasto: ${reais(r.gastoTeto)} · ver gastos`)),
-        h("span", { class: "ct-valor" }, reais(r.teto)),
+          h("span", { class: "ct-nome" }, f ? `Fatura de ${rotuloPeriodo(f)}` : "Limite do período"),
+          h("span", { class: "ct-sub" }, `${vence ? `vence ${dataCurta(vence)}` : "sem dia de vencimento"} · Gasto: ${reais(gasto)} · ver gastos`)),
+        h("span", { class: "ct-valor" }, reais(f ? f.teto : r.teto)),
         h("span", { class: "ct-seta", html: icone("dir", 16) })));
   }
 
@@ -807,16 +813,18 @@ export function configurarContas(contexto) {
     executar(() => backend().salvarValorMes(casa(), p.id, conta.id, null));
   }
 
-  // Teto de gastos
-  function abrirTeto() {
+  // Teto de gastos e fatura dos imprevistos. f: a fatura escolhida em Imprevistos (o limite passa a valer dela em diante).
+  function abrirTeto(f = null) {
     const p = periodoAtual();
-    if (!p) { contexto.aviso("Crie um período antes de alterar o limite"); return; }
+    if (!f && !p) { contexto.aviso("Crie um período antes de alterar o limite"); return; }
     fecharFolhas();
+    faturaDoTeto = f;
     mostrarErro("erro-teto", "");
-    $("teto-rotulo").textContent = `Limite a partir de ${rotuloPeriodo(p)} (R$)`;
-    $("ctt-valor").value = paraCampo(tetoDoPeriodo(p, periodos()));
-    const dia = diaTetoDoPeriodo(p, periodos());
-    $("ctt-dia").value = dia ? String(dia) : "";
+    $("teto-rotulo").textContent = f ? `Limite a partir da fatura de ${rotuloPeriodo(f)} (R$)` : `Limite a partir de ${rotuloPeriodo(p)} (R$)`;
+    $("teto-dica").textContent = f ? "Vale a partir desta fatura e continua nas seguintes até você mudar de novo." : "Vale a partir deste período e continua nos seguintes até você mudar de novo.";
+    $("ctt-valor").value = paraCampo(f ? f.teto : tetoDoPeriodo(p, periodos()));
+    $("ctt-fecha").value = fatura.fechamento ? String(fatura.fechamento) : "";
+    $("ctt-dia").value = fatura.vencimento ? String(fatura.vencimento) : "";
     $("folha-teto").hidden = false;
     requestAnimationFrame(() => $("ctt-valor").select());
   }
@@ -824,14 +832,23 @@ export function configurarContas(contexto) {
   function salvarTeto() {
     const centavos = parseReais($("ctt-valor").value);
     if (!(centavos >= 0)) return mostrarErro("erro-teto", "Informe o valor do limite, por exemplo 500,00.");
-    const diaTexto = $("ctt-dia").value.trim();
-    const dia = diaTexto === "" ? 0 : parseInt(diaTexto, 10);
-    if (diaTexto !== "" && !(dia >= 1 && dia <= 31)) return mostrarErro("erro-teto", "O dia do vencimento deve ficar entre 1 e 31, ou em branco.");
+    const lerDia = (id) => { const t = $(id).value.trim(); return t === "" ? null : /^\d{1,2}$/.test(t) && +t >= 1 && +t <= 31 ? +t : NaN; };
+    const fechamento = lerDia("ctt-fecha");
+    const vencimento = lerDia("ctt-dia");
+    if (Number.isNaN(fechamento) || Number.isNaN(vencimento)) return mostrarErro("erro-teto", "Os dias da fatura devem ficar entre 1 e 31, ou em branco.");
+    if (fechamento !== null && vencimento === null) return mostrarErro("erro-teto", "Informe também o dia em que a fatura vence.");
+    const f = faturaDoTeto;
     const p = periodoAtual();
-    if (!p) return;
+    if (!f && !p) return;
+    const mudouFatura = fechamento !== fatura.fechamento || vencimento !== fatura.vencimento;
     fecharFolhas();
-    contexto.aviso("Limite atualizado");
-    executar(() => backend().salvarTeto(casa(), p.id, centavos, dia));
+    contexto.aviso(mudouFatura ? "Limite e fatura atualizados" : "Limite atualizado");
+    executar(async () => {
+      // Com a fatura ligada antes e depois, o limite fica na fatura; senão, no período de Contas (o jeito antigo).
+      if (f && fechamento !== null) await backend().salvarFatura(casa(), f.id, { teto: centavos });
+      else if (p) await backend().salvarTeto(casa(), p.id, centavos);
+      if (mudouFatura) await backend().salvarPreferencias(casa(), { fatura: { fechamento, vencimento } });
+    });
   }
 
   // Feriado: novo, adicionado por vocês (editar/excluir) ou nacional (descontar ou não)
@@ -940,7 +957,8 @@ export function configurarContas(contexto) {
     receberContas(lista) { contas = lista; pronto.contas = true; renderizar(); },
     definirDiasUteis(ativo) { if (usarDias !== ativo) { usarDias = ativo; renderizar(); } },
     receberGastos(lista) { gastos = lista; renderizar(); },
-    editarTeto() { abrirTeto(); },
+    editarTeto(f) { abrirTeto(f || null); },
+    receberFatura() { renderizar(); },
     receberDividasAntigas(lista) { dividasAntigas = lista || []; renderizar(); },
     contas() { return contas; },
     abrirContaPorId(id) { const c = contas.find((x) => x.id === id); if (c) abrirConta(c); },

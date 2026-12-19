@@ -1,12 +1,12 @@
 // Períodos: Contas e Teto de gastos funcionam por período, não por mês do calendário.
 //
-// Período: { id, inicio: "AAAA-MM-DD", fim: "AAAA-MM-DD", valores: { [idDaConta]: centavos }, pagas: { [idDaConta]: true }, teto: centavos | null,
-//   tetoDia: dia de vencimento dos imprevistos (1 a 31; 0 = sem vencimento) | null }
+// Período: { id, inicio: "AAAA-MM-DD", fim: "AAAA-MM-DD", valores: { [idDaConta]: centavos }, pagas: { [idDaConta]: true }, teto: centavos | null }
 //   - o período é criado na mão (ex.: 20/10 a 19/11) e fica guardado em households/{casa}/months/{id};
 //   - documentos antigos "AAAA-MM" (sem inicio/fim) valem como o mês inteiro do calendário;
 //   - valores: valor real de uma conta variável (ou reajuste) só neste período;
 //   - pagas: contas que já foram pagas neste período (o checklist da tela Contas);
-//   - teto: vale para este período e para os seguintes, até alguém mudar de novo. tetoDia segue a mesma regra.
+//   - teto: vale para este período e para os seguintes, até alguém mudar de novo.
+//   - com a fatura dos imprevistos ligada (dia de fechamento), os imprevistos têm ciclo próprio: veja "Fatura dos imprevistos".
 // Conta: { id, nome, tipo: "fixa" | "variavel" | "parcelada", valorCentavos, inicio: "AAAA-MM", fim: "AAAA-MM" | null, dia: 1..31 | null }
 //   - a conta entra no período em que o dia dela cai (sem dia, entra no começo do período);
 //   - conta "parcelada" (cartão, empréstimo...) guarda parcelas: [{ id, nome, valorCentavos, total, mesInicio: "AAAA-MM", pagasAntes }].
@@ -68,7 +68,7 @@ export function listaPeriodos(meses) {
     let inicio = d.inicio, fim = d.fim;
     if (!inicio && /^\d{4}-\d{2}$/.test(id)) { inicio = `${id}-01`; fim = `${id}-${dois(diasNoMes(id))}`; }
     if (!inicio || !fim) continue;
-    lista.push({ id, inicio, fim, valores: d.valores || {}, pagas: d.pagas || {}, teto: Number.isFinite(d.teto) ? d.teto : null, tetoDia: Number.isFinite(d.tetoDia) ? d.tetoDia : null, legado: !d.inicio });
+    lista.push({ id, inicio, fim, valores: d.valores || {}, pagas: d.pagas || {}, teto: Number.isFinite(d.teto) ? d.teto : null, legado: !d.inicio });
   }
   return lista.sort((a, b) => (a.inicio < b.inicio ? -1 : a.inicio > b.inicio ? 1 : 0));
 }
@@ -95,6 +95,7 @@ export function resolverSelecionado(lista, hoje = hojeIso()) {
 
 // ---------- Cálculos (funções puras) ----------
 export function tetoDoPeriodo(p, lista) {
+  if (p.fatura) return p.teto;
   if (Number.isFinite(p.teto)) return p.teto;
   let achado = null;
   for (const q of lista || []) {
@@ -103,23 +104,66 @@ export function tetoDoPeriodo(p, lista) {
   return achado ? achado.teto : TETO_PADRAO_CENTAVOS;
 }
 
-// Dia de vencimento dos imprevistos (1 a 31) que vale no período, ou null. Herda do último período anterior que o definiu.
-export function diaTetoDoPeriodo(p, lista) {
-  let dia = p.tetoDia;
-  if (!Number.isFinite(dia)) {
-    let achado = null;
-    for (const q of lista || []) {
-      if (Number.isFinite(q.tetoDia) && q.inicio < p.inicio && (!achado || q.inicio > achado.inicio)) achado = q;
-    }
-    dia = achado ? achado.tetoDia : null;
-  }
-  return dia >= 1 && dia <= 31 ? dia : null;
+// ---------- Fatura dos imprevistos ----------
+// Os imprevistos podem ter ciclo próprio, como a fatura de um cartão: fecham num dia (ex.: 26) e vencem noutro (ex.: 5).
+//   - fatura.fechamento e fatura.vencimento vêm das preferências da casa (households/{casa}.fatura);
+//   - fatura.ajustes vêm de households/{casa}/faturas/{AAAA-MM}, um documento por fatura (id = mês do fechamento):
+//     { fechamento: "AAAA-MM-DD" (só nesta fatura, quando o cartão fecha noutro dia), teto: centavos (desta fatura em diante) }.
+// Fatura: { id, inicio, fim, fechamento, vence, teto, fatura: true }. A que fecha em 26/12 junta os gastos de 26/11 a 25/12
+// e vence em 05/01; em Contas ela entra no período em que vence. Sem dia de fechamento, os imprevistos seguem o período de
+// Contas (o jeito antigo) e fatura.vencimento é só o dia em que eles vencem dentro de cada período.
+export const fatura = { fechamento: null, vencimento: null, ajustes: {} };
+const diaValido = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
+export const cicloDeFatura = () => diaValido(fatura.fechamento) && diaValido(fatura.vencimento);
+const noDia = (ym, dia) => `${ym}-${dois(Math.min(dia, diasNoMes(ym)))}`;
+
+function fechamentoDe(ym) {
+  const aj = fatura.ajustes[ym];
+  if (aj && /^\d{4}-\d{2}-\d{2}$/.test(aj.fechamento || "")) return aj.fechamento;
+  return noDia(ym, fatura.fechamento);
 }
 
-// Data em que os imprevistos vencem dentro do período (null sem dia de vencimento).
-export function dataDoTeto(p, lista) {
-  const dia = diaTetoDoPeriodo(p, lista);
-  return dia ? dataDaConta({ dia, tipo: "parcelada" }, p) : null;
+// Primeiro dia de vencimento depois do fechamento (fecha 26/12 e vence dia 5: 05/01; vence dia 30: 30/12).
+function vencimentoDe(fechamento) {
+  const ym = fechamento.slice(0, 7);
+  const mesmo = noDia(ym, fatura.vencimento);
+  return mesmo > fechamento ? mesmo : noDia(somarMeses(ym, 1), fatura.vencimento);
+}
+
+// Faturas que cobrem hoje, os períodos, os gastos e a data "ate", com uma folga de meses depois.
+// O limite de cada uma é o da própria fatura ou o da anterior; sem nenhum, o do período de Contas da época (dados antigos).
+export function listaFaturas(periodos = [], gastos = [], hoje = hojeIso(), ate = null) {
+  if (!cicloDeFatura()) return [];
+  const datas = [hoje, ...(periodos || []).flatMap((p) => [p.inicio, p.fim]), ...(gastos || []).map((g) => g.data).filter(Boolean)];
+  if (ate) datas.push(ate);
+  const min = datas.reduce((a, b) => (b < a ? b : a));
+  const max = datas.reduce((a, b) => (b > a ? b : a));
+  const lista = [];
+  let anterior = fechamentoDe(somarMeses(min.slice(0, 7), -2));
+  for (let ym = somarMeses(min.slice(0, 7), -1); ym <= somarMeses(max.slice(0, 7), 3); ym = somarMeses(ym, 1)) {
+    const fech = fechamentoDe(ym);
+    if (fech <= anterior) continue; // ajuste fora de ordem: a fatura fica junto da seguinte
+    lista.push({ id: ym, inicio: anterior, fim: somarDias(fech, -1), fechamento: fech, vence: vencimentoDe(fech), fatura: true });
+    anterior = fech;
+  }
+  const ajustes = Object.entries(fatura.ajustes || {}).filter(([, a]) => a && Number.isFinite(a.teto)).sort(([a], [b]) => (a < b ? -1 : 1));
+  let herdado = null;
+  for (const [id, a] of ajustes) if (lista.length && id < lista[0].id) herdado = a.teto;
+  for (const f of lista) {
+    const proprio = fatura.ajustes[f.id];
+    if (proprio && Number.isFinite(proprio.teto)) herdado = proprio.teto;
+    f.teto = herdado !== null ? herdado : tetoDoPeriodo({ inicio: somarDias(f.fim, 1) }, periodos);
+    f.fechamentoAjustado = !!(proprio && proprio.fechamento);
+  }
+  return lista;
+}
+
+export const faturaQueContem = (faturas, data) => faturas.find((f) => periodoContem(f, data)) || null;
+export const faturasQueVencemEm = (p, faturas) => faturas.filter((f) => periodoContem(p, f.vence));
+
+// Sem ciclo próprio: data em que os imprevistos vencem dentro do período de Contas (null sem dia de vencimento).
+function dataDoTeto(p) {
+  return diaValido(fatura.vencimento) ? dataDaConta({ dia: fatura.vencimento, tipo: "parcelada" }, p) : null;
 }
 
 export const gastosDoPeriodo = (p, gastos) => (gastos || []).filter((g) => g.data && periodoContem(p, g.data));
@@ -199,18 +243,27 @@ export function calcularPeriodo(p, { contas, periodos, gastos = [], feriados = [
   const fixas = somar("fixa");
   const variaveis = somar("variavel");
   const parceladas = somar("parcelada");
-  const teto = tetoDoPeriodo(p, periodos);
-  const gastoTeto = totalGastosDoPeriodo(p, gastos);
+  // Imprevistos: com ciclo próprio, as faturas que vencem neste período (pelo limite cheio); sem ele, o limite do período.
+  let teto, gastoTeto, tetoData, faturas = null;
+  if (cicloDeFatura()) {
+    faturas = faturasQueVencemEm(p, listaFaturas(periodos, gastos, hojeIso(), p.fim));
+    teto = faturas.reduce((s, f) => s + f.teto, 0);
+    gastoTeto = faturas.reduce((s, f) => s + totalGastosDoPeriodo(f, gastos), 0);
+    tetoData = faturas.length ? faturas[0].vence : null;
+  } else {
+    teto = tetoDoPeriodo(p, periodos);
+    gastoTeto = totalGastosDoPeriodo(p, gastos);
+    tetoData = dataDoTeto(p);
+  }
   const total = fixas + variaveis + parceladas + teto;
   const dias = diasUteisEntre(p.inicio, p.fim, feriados);
   // Imprevistos entra no checklist como uma linha a mais (chave "imprevistos" em pagas), pelo valor do limite.
   const tetoPago = (p.pagas || {}).imprevistos === true;
-  const tetoData = dataDoTeto(p, periodos);
   const temTeto = teto > 0;
   const contasTotal = fixas + variaveis + parceladas + (temTeto ? teto : 0);
   const pago = itens.filter((i) => i.paga).reduce((s, i) => s + i.valor, 0) + (temTeto && tetoPago ? teto : 0);
   return {
-    tetoPago, tetoData, p, itens, fixas, variaveis, parceladas, teto, gastoTeto, total,
+    tetoPago, tetoData, faturas, p, itens, fixas, variaveis, parceladas, teto, gastoTeto, total,
     totalReal: total - teto + gastoTeto,
     contasTotal, pago, faltaPagar: contasTotal - pago,
     qtdContas: itens.length + (temTeto ? 1 : 0), qtdPagas: itens.filter((i) => i.paga).length + (temTeto && tetoPago ? 1 : 0),
@@ -274,14 +327,16 @@ export function derivarDividas(contas, periodos) {
 }
 
 // Resumo do teto: saldo, uso e quanto dá por dia até o fim do período.
+// Com a fatura ligada, um período de Contas é trocado pela fatura de hoje (se ele contém hoje) ou pela do fim dele.
 export function resumoTetoPeriodo(p, lista, gastos, hoje = hojeIso()) {
+  if (cicloDeFatura() && !p.fatura) p = faturaQueContem(listaFaturas(lista, gastos, hoje, p.fim), periodoContem(p, hoje) ? hoje : p.fim) || p;
   const teto = tetoDoPeriodo(p, lista);
   const gasto = totalGastosDoPeriodo(p, gastos);
   const restante = teto - gasto;
   const pct = teto > 0 ? Math.min(100, Math.round((gasto / teto) * 100)) : (gasto > 0 ? 100 : 0);
   let porDia = null;
   if (periodoContem(p, hoje) && restante > 0) porDia = Math.floor(restante / (diasEntre(hoje, p.fim) + 1));
-  return { p, teto, gasto, restante, pct, estourou: restante < 0, porDia, vence: dataDoTeto(p, lista), qtdGastos: gastosDoPeriodo(p, gastos).length };
+  return { p, teto, gasto, restante, pct, estourou: restante < 0, porDia, vence: p.fatura ? p.vence : dataDoTeto(p), qtdGastos: gastosDoPeriodo(p, gastos).length };
 }
 
 // Série do gráfico do Início: do período anterior ao atual em diante, completando com períodos previstos.
@@ -302,7 +357,8 @@ export function serieDePeriodos(lista, dados, tamanho = 8, hoje = hojeIso()) {
 
 // ---------- Navegação entre períodos (usada em Contas e no Teto) ----------
 // opcoes: { periodos, sel (período escolhido), aoEscolher(id), aoNovo(), aoEditar(p) }
-export function navegacaoPeriodos({ periodos, sel, aoEscolher, aoNovo, aoEditar }) {
+// Também navega pelas faturas dos imprevistos: sem aoNovo (elas já existem), com textos próprios em "textos".
+export function navegacaoPeriodos({ periodos, sel, aoEscolher, aoNovo = null, aoEditar, textos = {} }) {
   if (!periodos.length || !sel) {
     return h("div", { class: "ct-nav" },
       h("div", { class: "cartao vazio" },
@@ -315,32 +371,35 @@ export function navegacaoPeriodos({ periodos, sel, aoEscolher, aoNovo, aoEditar 
   const idx = periodos.findIndex((p) => p.id === sel.id);
   const ultimo = idx === periodos.length - 1;
   const hojeEm = periodoDeHoje(periodos, hoje);
-  const dica = periodoContem(sel, hoje) ? "Este período" : hoje < sel.inicio ? "Período futuro" : "Período encerrado";
+  const dica = textos.dica ? textos.dica(sel) : periodoContem(sel, hoje) ? "Este período" : hoje < sel.inicio ? "Período futuro" : "Período encerrado";
+  const nome = textos.nome || "período";
+  const criar = ultimo && aoNovo;
 
   const nos = [
     h("div", { class: "mes-nav" },
       h("button", {
-        class: "mes-seta", type: "button", "aria-label": "Período anterior",
+        class: "mes-seta", type: "button", "aria-label": `${nome[0].toUpperCase()}${nome.slice(1)} anterior`,
         disabled: idx <= 0, onclick: () => aoEscolher(periodos[idx - 1].id), html: icone("esq", 20)
       }),
       h("label", { class: "mes-escolha" },
         h("span", { class: "mes-nome" }, rotuloPeriodo(sel)),
         h("span", { class: "mes-dica" }, dica),
         h("select", {
-          class: "mes-select", "aria-label": "Escolher o período",
+          class: "mes-select", "aria-label": `Escolher ${textos.artigo || "o"} ${nome}`,
           onchange: (e) => aoEscolher(e.target.value)
         }, periodos.map((p) => h("option", { value: p.id, selected: p.id === sel.id }, rotuloPeriodo(p))))),
       h("button", {
         class: "mes-seta", type: "button",
-        "aria-label": ultimo ? "Criar o próximo período" : "Próximo período",
-        onclick: () => (ultimo ? aoNovo() : aoEscolher(periodos[idx + 1].id)),
-        html: icone(ultimo ? "plus" : "dir", 20)
+        "aria-label": criar ? "Criar o próximo período" : textos.proximo || "Próximo período",
+        disabled: ultimo && !aoNovo,
+        onclick: () => (criar ? aoNovo() : aoEscolher(periodos[idx + 1].id)),
+        html: icone(criar ? "plus" : "dir", 20)
       }))
   ];
   const acoes = [];
   if (hojeEm && hojeEm.id !== sel.id) acoes.push(h("button", { class: "btn-sutil", type: "button", onclick: () => aoEscolher(hojeEm.id) }, "Ir para hoje"));
-  if (!hojeEm) acoes.push(h("button", { class: "btn-sutil", type: "button", onclick: () => aoNovo() }, "Criar o período de hoje"));
-  acoes.push(h("button", { class: "btn-sutil", type: "button", onclick: () => aoEditar(sel) }, "Editar datas"));
+  if (!hojeEm && aoNovo) acoes.push(h("button", { class: "btn-sutil", type: "button", onclick: () => aoNovo() }, "Criar o período de hoje"));
+  acoes.push(h("button", { class: "btn-sutil", type: "button", onclick: () => aoEditar(sel) }, textos.editar || "Editar datas"));
   nos.push(h("div", { class: "per-acoes" }, acoes));
   return h("div", { class: "ct-nav" }, nos);
 }

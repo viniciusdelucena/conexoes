@@ -68,7 +68,7 @@ export async function criarBackendFirebase() {
         (snap) => {
           if (!snap.exists()) return;
           const d = snap.data();
-          aoReceber({ nome: d.nome || "", membros: (d.members || []).length, diasUteis: d.diasUteis === true });
+          aoReceber({ nome: d.nome || "", membros: (d.members || []).length, diasUteis: d.diasUteis === true, fatura: d.fatura || null });
         },
         aoFalhar
       );
@@ -143,6 +143,27 @@ export async function criarBackendFirebase() {
 
     // ----- Feriados da casa (households/{casa}/holidays/{AAAA-MM-DD}) -----
     //   { nome, tipo: "extra" | "removido" }
+    // ----- Faturas dos imprevistos (households/{casa}/faturas/{AAAA-MM}) -----
+    //   { fechamento: "AAAA-MM-DD" (só nesta fatura), teto: centavos (desta fatura em diante) }
+    observarFaturas(casaId, aoReceber, aoFalhar) {
+      return F.onSnapshot(
+        F.collection(db, "households", casaId, "faturas"),
+        (snap) => {
+          const mapa = {};
+          snap.docs.forEach((d) => { mapa[d.id] = d.data(); });
+          aoReceber(mapa);
+        },
+        aoFalhar
+      );
+    },
+
+    // Campo com null volta ao padrão (apaga o ajuste).
+    salvarFatura(casaId, id, dados) {
+      const campos = {};
+      for (const [k, v] of Object.entries(dados)) campos[k] = v === null ? F.deleteField() : v;
+      return F.setDoc(F.doc(db, "households", casaId, "faturas", id), campos, { merge: true });
+    },
+
     observarFeriados(casaId, aoReceber, aoFalhar) {
       return F.onSnapshot(
         F.collection(db, "households", casaId, "holidays"),
@@ -237,9 +258,8 @@ export async function criarBackendFirebase() {
       );
     },
 
-    // dia: vencimento dos imprevistos (1 a 31; 0 = sem vencimento). Fica em tetoDia e vale para os períodos seguintes como o teto.
-    salvarTeto(casaId, id, centavos, dia) {
-      return F.setDoc(docMes(casaId, id), { teto: centavos, ...(Number.isFinite(dia) ? { tetoDia: dia } : {}) }, { merge: true });
+    salvarTeto(casaId, id, centavos) {
+      return F.setDoc(docMes(casaId, id), { teto: centavos }, { merge: true });
     },
 
     // Marca a conta como paga (ou desmarca) no período. Fica em pagas: { [idDaConta]: true }.

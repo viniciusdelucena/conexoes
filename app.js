@@ -3,7 +3,7 @@
 // usada só para pré-visualizar as telas (só na pré-visualização).
 
 import { $, reais, animarValor, mesCurto } from "./js/util.js";
-import { rotuloPeriodo } from "./js/periodos.js";
+import { rotuloPeriodo, fatura } from "./js/periodos.js";
 import { montarProximos, montarMinigrafico } from "./js/inicio.js";
 import { aplicarIcones } from "./js/icones.js";
 import * as dividasUI from "./js/dividas.js";
@@ -175,8 +175,18 @@ let cancelarFeriados = null;
 let cancelarGastos = null;
 let cancelarInvest = null;
 let cancelarMetas = null;
+let cancelarFaturas = null;
+
+// Fatura dos imprevistos (dias de fechamento e vencimento da casa e ajustes de cada fatura): avisa as telas que dependem dela.
+function faturaMudou() {
+  contasUI.receberFatura();
+  gastosUI.receberFatura();
+  assistenteUI.receberFatura();
+}
 
 function pararObservadores() {
+  if (cancelarFaturas) { cancelarFaturas(); cancelarFaturas = null; }
+  Object.assign(fatura, { fechamento: null, vencimento: null, ajustes: {} });
   if (cancelarInvest) { cancelarInvest(); cancelarInvest = null; }
   if (cancelarMetas) { cancelarMetas(); cancelarMetas = null; }
   if (cancelarCasa) { cancelarCasa(); cancelarCasa = null; }
@@ -338,8 +348,11 @@ function entrarNoApp(id, recemEntrou = false) {
   aguardarDados(["contas", "meses", "gastos", "invest"]);
   cancelarCasa = backend.observarCasa(
     id,
-    ({ nome, membros, diasUteis }) => {
+    ({ nome, membros, diasUteis, fatura: cfg }) => {
       $("titulo-casa").textContent = nome || "Conexões";
+      const fechamento = cfg && Number.isInteger(cfg.fechamento) ? cfg.fechamento : null;
+      const vencimento = cfg && Number.isInteger(cfg.vencimento) ? cfg.vencimento : null;
+      if (fechamento !== fatura.fechamento || vencimento !== fatura.vencimento) { Object.assign(fatura, { fechamento, vencimento }); faturaMudou(); }
       $("cfg-nome").textContent = nome;
       aplicarDiasUteis(diasUteis === true);
       const completa = membros >= MAX_MEMBROS;
@@ -370,6 +383,7 @@ function entrarNoApp(id, recemEntrou = false) {
   cancelarMeses = backend.observarMeses(id, (m) => { contasUI.receberMeses(m); gastosUI.receberMeses(m); dividasUI.receberMeses(m); assistenteUI.receberMeses(m); chegou("meses"); }, falhou);
   cancelarInvest = backend.observarInvestimentos(id, (l) => { investUI.receberInvestimentos(l); assistenteUI.receberInvestimentos(l); chegou("invest"); }, falhou);
   cancelarMetas = backend.observarMetas(id, (l) => { investUI.receberMetas(l); assistenteUI.receberMetas(l); }, falhou);
+  cancelarFaturas = backend.observarFaturas(id, (m) => { fatura.ajustes = m || {}; faturaMudou(); }, falhou);
   abrirPagina(paginaAtual);
 }
 
@@ -479,7 +493,7 @@ const contasUI = configurarContas({
   obterBackend: () => backend,
   obterCasaId: () => casaId,
   aviso,
-  abrirTetoPagina: () => abrirPagina("teto"),
+  abrirTetoPagina: (faturaId) => { if (faturaId) gastosUI.mostrarFatura(faturaId); abrirPagina("teto"); },
   aoSerie: (s) => painelUI.atualizar(s),
   aoResumo: mostrarResumoContas
 });
@@ -508,7 +522,7 @@ const gastosUI = configurarGastos({
   obterBackend: () => backend,
   obterCasaId: () => casaId,
   aviso,
-  editarTeto: () => contasUI.editarTeto(),
+  editarTeto: (f) => contasUI.editarTeto(f),
   novoPeriodo: () => contasUI.novoPeriodo(),
   editarPeriodo: (p) => contasUI.editarPeriodo(p),
   aoResumo: mostrarResumoTeto
