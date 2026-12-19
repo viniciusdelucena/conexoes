@@ -1,6 +1,6 @@
 // Service worker simples: guarda os arquivos do app para abrir offline.
 // Os dados financeiros NÃO passam por aqui; o Firestore tem cache próprio.
-const VERSAO = "v67";
+const VERSAO = "v68";
 const CACHE = `financas-${VERSAO}`;
 const ARQUIVOS = [
   "./",
@@ -50,7 +50,8 @@ const ARQUIVOS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS)));
+  // cache: "reload" ignora o cache HTTP do navegador: a versão nova não pode misturar arquivos novos com antigos.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS.map((u) => new Request(u, { cache: "reload" })))));
   self.skipWaiting();
 });
 
@@ -69,8 +70,11 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
 
   // Rede primeiro (sempre a versão mais nova), cache como reserva offline.
+  // cache: "no-cache" confere com o servidor em vez de usar a cópia do cache HTTP (o GitHub Pages guarda por 10 min).
+  // Pedido de navegação não aceita opções no fetch: vai pela URL.
+  const rede = req.mode === "navigate" ? fetch(req.url, { cache: "no-cache" }) : fetch(req, { cache: "no-cache" });
   e.respondWith(
-    fetch(req)
+    rede
       .then((res) => {
         const copia = res.clone();
         caches.open(CACHE).then((c) => c.put(req, copia));
