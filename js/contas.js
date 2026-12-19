@@ -13,7 +13,7 @@ import {
 import {
   hojeIso, somarDias, somarMesesData, diasEntre, mesesEntre, dataCurta, rotuloPeriodo,
   listaPeriodos, periodoDeHoje, periodoSeguinte, periodoContem, selecao, resolverSelecionado,
-  tetoDoPeriodo, calcularPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento,
+  tetoDoPeriodo, diaTetoDoPeriodo, calcularPeriodo, serieDePeriodos, navegacaoPeriodos, dataDaConta, derivarDividas, ordenarPorVencimento, temVencimento,
   situacaoDaParcela, adiantadasDe
 } from "./periodos.js";
 import { esqueletoPagina } from "./esqueleto.js";
@@ -346,7 +346,7 @@ export function configurarContas(contexto) {
       h("button", { class: "ct-linha", type: "button", onclick: () => contexto.abrirTetoPagina() },
         h("span", { class: "ct-info" },
           h("span", { class: "ct-nome" }, "Limite do período"),
-          h("span", { class: "ct-sub" }, `Gasto: ${reais(r.gastoTeto)} · ver gastos`)),
+          h("span", { class: "ct-sub" }, `${r.tetoData ? `vence ${dataCurta(r.tetoData)}` : "sem dia de vencimento"} · Gasto: ${reais(r.gastoTeto)} · ver gastos`)),
         h("span", { class: "ct-valor" }, reais(r.teto)),
         h("span", { class: "ct-seta", html: icone("dir", 16) })));
   }
@@ -815,6 +815,8 @@ export function configurarContas(contexto) {
     mostrarErro("erro-teto", "");
     $("teto-rotulo").textContent = `Limite a partir de ${rotuloPeriodo(p)} (R$)`;
     $("ctt-valor").value = paraCampo(tetoDoPeriodo(p, periodos()));
+    const dia = diaTetoDoPeriodo(p, periodos());
+    $("ctt-dia").value = dia ? String(dia) : "";
     $("folha-teto").hidden = false;
     requestAnimationFrame(() => $("ctt-valor").select());
   }
@@ -822,11 +824,14 @@ export function configurarContas(contexto) {
   function salvarTeto() {
     const centavos = parseReais($("ctt-valor").value);
     if (!(centavos >= 0)) return mostrarErro("erro-teto", "Informe o valor do limite, por exemplo 500,00.");
+    const diaTexto = $("ctt-dia").value.trim();
+    const dia = diaTexto === "" ? 0 : parseInt(diaTexto, 10);
+    if (diaTexto !== "" && !(dia >= 1 && dia <= 31)) return mostrarErro("erro-teto", "O dia do vencimento deve ficar entre 1 e 31, ou em branco.");
     const p = periodoAtual();
     if (!p) return;
     fecharFolhas();
     contexto.aviso("Limite atualizado");
-    executar(() => backend().salvarTeto(casa(), p.id, centavos));
+    executar(() => backend().salvarTeto(casa(), p.id, centavos, dia));
   }
 
   // Feriado: novo, adicionado por vocês (editar/excluir) ou nacional (descontar ou não)

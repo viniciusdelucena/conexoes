@@ -237,8 +237,9 @@ export async function criarBackendFirebase() {
       );
     },
 
-    salvarTeto(casaId, id, centavos) {
-      return F.setDoc(docMes(casaId, id), { teto: centavos }, { merge: true });
+    // dia: vencimento dos imprevistos (1 a 31; 0 = sem vencimento). Fica em tetoDia e vale para os períodos seguintes como o teto.
+    salvarTeto(casaId, id, centavos, dia) {
+      return F.setDoc(docMes(casaId, id), { teto: centavos, ...(Number.isFinite(dia) ? { tetoDia: dia } : {}) }, { merge: true });
     },
 
     // Marca a conta como paga (ou desmarca) no período. Fica em pagas: { [idDaConta]: true }.

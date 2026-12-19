@@ -1,11 +1,12 @@
 // Períodos: Contas e Teto de gastos funcionam por período, não por mês do calendário.
 //
-// Período: { id, inicio: "AAAA-MM-DD", fim: "AAAA-MM-DD", valores: { [idDaConta]: centavos }, pagas: { [idDaConta]: true }, teto: centavos | null }
+// Período: { id, inicio: "AAAA-MM-DD", fim: "AAAA-MM-DD", valores: { [idDaConta]: centavos }, pagas: { [idDaConta]: true }, teto: centavos | null,
+//   tetoDia: dia de vencimento dos imprevistos (1 a 31; 0 = sem vencimento) | null }
 //   - o período é criado na mão (ex.: 20/10 a 19/11) e fica guardado em households/{casa}/months/{id};
 //   - documentos antigos "AAAA-MM" (sem inicio/fim) valem como o mês inteiro do calendário;
 //   - valores: valor real de uma conta variável (ou reajuste) só neste período;
 //   - pagas: contas que já foram pagas neste período (o checklist da tela Contas);
-//   - teto: vale para este período e para os seguintes, até alguém mudar de novo.
+//   - teto: vale para este período e para os seguintes, até alguém mudar de novo. tetoDia segue a mesma regra.
 // Conta: { id, nome, tipo: "fixa" | "variavel" | "parcelada", valorCentavos, inicio: "AAAA-MM", fim: "AAAA-MM" | null, dia: 1..31 | null }
 //   - a conta entra no período em que o dia dela cai (sem dia, entra no começo do período);
 //   - conta "parcelada" (cartão, empréstimo...) guarda parcelas: [{ id, nome, valorCentavos, total, mesInicio: "AAAA-MM", pagasAntes }].
@@ -67,7 +68,7 @@ export function listaPeriodos(meses) {
     let inicio = d.inicio, fim = d.fim;
     if (!inicio && /^\d{4}-\d{2}$/.test(id)) { inicio = `${id}-01`; fim = `${id}-${dois(diasNoMes(id))}`; }
     if (!inicio || !fim) continue;
-    lista.push({ id, inicio, fim, valores: d.valores || {}, pagas: d.pagas || {}, teto: Number.isFinite(d.teto) ? d.teto : null, legado: !d.inicio });
+    lista.push({ id, inicio, fim, valores: d.valores || {}, pagas: d.pagas || {}, teto: Number.isFinite(d.teto) ? d.teto : null, tetoDia: Number.isFinite(d.tetoDia) ? d.tetoDia : null, legado: !d.inicio });
   }
   return lista.sort((a, b) => (a.inicio < b.inicio ? -1 : a.inicio > b.inicio ? 1 : 0));
 }
@@ -100,6 +101,25 @@ export function tetoDoPeriodo(p, lista) {
     if (Number.isFinite(q.teto) && q.inicio < p.inicio && (!achado || q.inicio > achado.inicio)) achado = q;
   }
   return achado ? achado.teto : TETO_PADRAO_CENTAVOS;
+}
+
+// Dia de vencimento dos imprevistos (1 a 31) que vale no período, ou null. Herda do último período anterior que o definiu.
+export function diaTetoDoPeriodo(p, lista) {
+  let dia = p.tetoDia;
+  if (!Number.isFinite(dia)) {
+    let achado = null;
+    for (const q of lista || []) {
+      if (Number.isFinite(q.tetoDia) && q.inicio < p.inicio && (!achado || q.inicio > achado.inicio)) achado = q;
+    }
+    dia = achado ? achado.tetoDia : null;
+  }
+  return dia >= 1 && dia <= 31 ? dia : null;
+}
+
+// Data em que os imprevistos vencem dentro do período (null sem dia de vencimento).
+export function dataDoTeto(p, lista) {
+  const dia = diaTetoDoPeriodo(p, lista);
+  return dia ? dataDaConta({ dia, tipo: "parcelada" }, p) : null;
 }
 
 export const gastosDoPeriodo = (p, gastos) => (gastos || []).filter((g) => g.data && periodoContem(p, g.data));
@@ -185,11 +205,12 @@ export function calcularPeriodo(p, { contas, periodos, gastos = [], feriados = [
   const dias = diasUteisEntre(p.inicio, p.fim, feriados);
   // Imprevistos entra no checklist como uma linha a mais (chave "imprevistos" em pagas), pelo valor do limite.
   const tetoPago = (p.pagas || {}).imprevistos === true;
+  const tetoData = dataDoTeto(p, periodos);
   const temTeto = teto > 0;
   const contasTotal = fixas + variaveis + parceladas + (temTeto ? teto : 0);
   const pago = itens.filter((i) => i.paga).reduce((s, i) => s + i.valor, 0) + (temTeto && tetoPago ? teto : 0);
   return {
-    tetoPago, p, itens, fixas, variaveis, parceladas, teto, gastoTeto, total,
+    tetoPago, tetoData, p, itens, fixas, variaveis, parceladas, teto, gastoTeto, total,
     totalReal: total - teto + gastoTeto,
     contasTotal, pago, faltaPagar: contasTotal - pago,
     qtdContas: itens.length + (temTeto ? 1 : 0), qtdPagas: itens.filter((i) => i.paga).length + (temTeto && tetoPago ? 1 : 0),

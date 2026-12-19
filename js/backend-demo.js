@@ -211,9 +211,10 @@ export function criarBackendDemo() {
       meses.set(ym, m);
       notificarMeses();
     },
-    async salvarTeto(id, perId, centavos) {
+    async salvarTeto(id, perId, centavos, dia) {
       const m = meses.get(perId) || { valores: {} };
       m.teto = centavos;
+      if (Number.isFinite(dia)) m.tetoDia = dia;
       meses.set(perId, m);
       notificarMeses();
     },
