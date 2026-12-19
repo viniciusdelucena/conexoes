@@ -72,13 +72,15 @@ export function configurarGastos(contexto) {
       h("div", { class: "rd-meta" },
         meta("Limite", reais(r.teto)),
         meta(`Gasto · ${r.teto > 0 ? Math.round((r.gasto / r.teto) * 100) : 0}%`, reais(r.gasto)),
+        meta("Vence", r.vence ? dataCurta(r.vence) : "não definido"),
         r.porDia !== null ? meta("Por dia até o fim do período", reais(r.porDia)) : null));
   }
 
   function acoes() {
     return h("div", { class: "gt-acoes" },
       h("button", { class: "btn primario", type: "button", onclick: () => abrirGasto(null) }, "+ Lançar gasto"),
-      h("button", { class: "btn", type: "button", onclick: () => contexto.editarTeto() }, "Alterar limite"));
+      h("button", { class: "btn gt-editar", type: "button", onclick: () => contexto.editarTeto() },
+        h("span", { class: "gt-editar-ico", html: icone("editar", 16) }), "Editar limite"));
   }
 
   // Período logo depois do atual: o que já existe ou, se não existir, o que seria criado.
