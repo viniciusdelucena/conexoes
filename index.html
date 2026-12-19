@@ -577,7 +577,7 @@
         <div><label for="ctt-fecha">Fatura fecha no dia</label><input id="ctt-fecha" type="text" inputmode="numeric" maxlength="2" placeholder="Ex.: 26" autocomplete="off"></div>
         <div><label for="ctt-dia">Vence no dia</label><input id="ctt-dia" type="text" inputmode="numeric" maxlength="2" placeholder="Ex.: 5" autocomplete="off"></div>
       </div>
-      <p class="sub pequeno dica">Opcional. Com os dois dias, os imprevistos funcionam como fatura de cartão: os gastos de um fechamento ao outro vencem juntos e entram em Contas no período em que vencem.</p>
+      <p class="sub pequeno dica">Opcional. Com os dois dias, os imprevistos funcionam como fatura de cartão: a fatura vai do dia seguinte a um fechamento até o próximo (inclusive) e vence junta e entram em Contas no período em que vencem.</p>
       <p id="erro-teto" class="erro" role="alert" hidden></p>
       <div class="folha-acoes">
         <button type="button" class="btn" data-fechar>Cancelar</button>
@@ -591,10 +591,12 @@
     <div class="folha-fundo" data-fechar></div>
     <form id="form-fatura" class="folha-painel" novalidate aria-labelledby="fatura-titulo">
       <div class="folha-alca" aria-hidden="true"></div>
-      <h2 id="fatura-titulo">Fechamento desta fatura</h2>
-      <label for="fat-data" id="fat-rotulo">Dia em que a fatura fecha</label>
-      <input id="fat-data" type="date">
-      <p class="sub pequeno dica">Use quando o cartão fechar noutro dia só neste mês (por exemplo 29 em vez de 26). As outras faturas continuam no dia de sempre.</p>
+      <h2 id="fatura-titulo">Datas da fatura</h2>
+      <p id="fat-dica" class="sub pequeno dica"></p>
+      <div class="duas-colunas">
+        <div><label for="fat-inicio">Primeiro dia</label><input id="fat-inicio" type="date"></div>
+        <div><label for="fat-fim">Último dia (fechamento)</label><input id="fat-fim" type="date"></div>
+      </div>
       <button type="button" id="btn-fat-padrao" class="btn-sutil" hidden>Voltar ao dia padrão</button>
       <p id="erro-fatura" class="erro" role="alert" hidden></p>
       <div class="folha-acoes">

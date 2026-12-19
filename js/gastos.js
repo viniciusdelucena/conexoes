@@ -6,7 +6,7 @@
 // vence 05/01). Em ambos os casos o gasto é a soma dos lançamentos com data dentro do ciclo.
 
 import { estadoVazio } from "./vazio.js";
-import { $, h, reais, animarValor, animarLargura, paraCampo, parseReais } from "./util.js";
+import { $, h, reais, animarValor, animarLargura, paraCampo, parseReais, somarMeses } from "./util.js";
 import { icone } from "./icones.js";
 import { diaDaSemana, DIAS_SEMANA } from "./calendario.js";
 import {
@@ -67,9 +67,9 @@ export function configurarGastos(contexto) {
     contexto.aoResumo(hoje ? resumoTetoPeriodo(hoje, periodos(), gastos) : { semPeriodo: true });
     const nav = cicloDeFatura()
       ? navegacaoPeriodos({
-        periodos: lista, sel: p, aoEscolher: escolher, aoEditar: abrirFechamento,
+        periodos: lista, sel: p, aoEscolher: escolher, aoEditar: abrirDatasFatura,
         textos: {
-          nome: "fatura", artigo: "a", proximo: "Próxima fatura", editar: "Mudar o fechamento desta fatura",
+          nome: "fatura", artigo: "a", proximo: "Próxima fatura", editar: "Editar datas da fatura",
           dica: (f) => `${periodoContem(f, hojeIso()) ? "Fatura aberta" : hojeIso() < f.inicio ? "Fatura futura" : "Fatura fechada"} · vence ${dataCurta(f.vence)}`
         }
       })
@@ -182,37 +182,53 @@ export function configurarGastos(contexto) {
           h("span", { class: "ct-seta", html: icone("dir", 16) }))))));
   }
 
-  // ----- Fechamento de uma fatura (quando o cartão fecha noutro dia, como 29 em vez de 26) -----
+  // ----- Datas de uma fatura (quando o cartão fecha noutro dia, como 26 em vez de 29) -----
+  // O último dia é o fechamento desta fatura; o primeiro dia é o dia seguinte ao fechamento da anterior.
+  // Cada fechamento só pode cair no mês da sua fatura, para uma fatura nunca engolir a outra.
   function erroFatura(msg) { const el = $("erro-fatura"); el.textContent = msg || ""; el.hidden = !msg; }
   function fecharFatura() { $("folha-fatura").hidden = true; faturaAlvo = null; }
+  const idAnterior = (f) => somarMeses(f.id, -1);
+  const nomeMes = (ym) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString("pt-BR", { month: "long" });
 
-  function abrirFechamento(f) {
+  function abrirDatasFatura(f) {
     faturaAlvo = f;
     erroFatura("");
-    $("fat-rotulo").textContent = `Esta fatura fecha em (o normal é dia ${fatura.fechamento})`;
-    $("fat-data").value = f.fechamento;
-    $("btn-fat-padrao").hidden = !f.fechamentoAjustado;
+    $("fat-inicio").value = f.inicio;
+    $("fat-fim").value = f.fim;
+    $("fat-dica").textContent = `Normalmente a fatura fecha no dia ${fatura.fechamento}. Mude só quando o cartão fechar noutro dia: o primeiro dia também muda o fim da fatura anterior.`;
+    $("btn-fat-padrao").hidden = !f.datasAjustadas;
     $("btn-fat-padrao").textContent = `Voltar ao dia ${fatura.fechamento}`;
     $("folha-fatura").hidden = false;
   }
 
-  function salvarFechamento() {
+  function salvarDatasFatura() {
     const f = faturaAlvo;
     if (!f) return;
-    const data = $("fat-data").value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return erroFatura("Escolha a data do fechamento.");
-    if (data.slice(0, 7) !== f.id) return erroFatura("Escolha um dia do mesmo mês do fechamento.");
+    const inicio = $("fat-inicio").value;
+    const fim = $("fat-fim").value;
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    if (!iso.test(inicio) || !iso.test(fim)) return erroFatura("Escolha o primeiro e o último dia.");
+    if (inicio > fim) return erroFatura("O primeiro dia precisa vir antes do último.");
+    if (fim.slice(0, 7) !== f.id) return erroFatura(`O último dia precisa ficar em ${nomeMes(f.id)}, o mês do fechamento desta fatura.`);
+    const fechaAnterior = somarDias(inicio, -1);
+    if (fechaAnterior.slice(0, 7) !== idAnterior(f)) return erroFatura(`O primeiro dia precisa ser logo depois de um dia de ${nomeMes(idAnterior(f))}, quando fecha a fatura anterior.`);
     fecharFatura();
-    contexto.aviso("Fechamento da fatura atualizado");
-    executar(() => backend().salvarFatura(casa(), f.id, { fechamento: data }));
+    contexto.aviso("Datas da fatura atualizadas");
+    executar(() => Promise.all([
+      fim !== f.fim ? backend().salvarFatura(casa(), f.id, { fechamento: fim }) : null,
+      inicio !== f.inicio ? backend().salvarFatura(casa(), idAnterior(f), { fechamento: fechaAnterior }) : null
+    ]));
   }
 
-  function voltarFechamentoPadrao() {
+  function voltarDatasPadrao() {
     const f = faturaAlvo;
     if (!f) return;
     fecharFatura();
     contexto.aviso(`A fatura volta a fechar no dia ${fatura.fechamento}`);
-    executar(() => backend().salvarFatura(casa(), f.id, { fechamento: null }));
+    executar(() => Promise.all([
+      backend().salvarFatura(casa(), f.id, { fechamento: null }),
+      backend().salvarFatura(casa(), idAnterior(f), { fechamento: null })
+    ]));
   }
 
   // ----- Folha de lançamento -----
@@ -265,8 +281,8 @@ export function configurarGastos(contexto) {
   $("btn-gasto-proximo").addEventListener("click", moverParaProximoPeriodo);
   $("folha-fatura").addEventListener("click", (e) => { if (e.target.closest("[data-fechar]")) fecharFatura(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("folha-fatura").hidden) fecharFatura(); });
-  $("form-fatura").addEventListener("submit", (e) => { e.preventDefault(); salvarFechamento(); });
-  $("btn-fat-padrao").addEventListener("click", voltarFechamentoPadrao);
+  $("form-fatura").addEventListener("submit", (e) => { e.preventDefault(); salvarDatasFatura(); });
+  $("btn-fat-padrao").addEventListener("click", voltarDatasPadrao);
 
   renderizar();
 

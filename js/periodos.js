@@ -109,8 +109,9 @@ export function tetoDoPeriodo(p, lista) {
 //   - fatura.fechamento e fatura.vencimento vêm das preferências da casa (households/{casa}.fatura);
 //   - fatura.ajustes vêm de households/{casa}/faturas/{AAAA-MM}, um documento por fatura (id = mês do fechamento):
 //     { fechamento: "AAAA-MM-DD" (só nesta fatura, quando o cartão fecha noutro dia), teto: centavos (desta fatura em diante) }.
-// Fatura: { id, inicio, fim, fechamento, vence, teto, fatura: true }. A que fecha em 26/12 junta os gastos de 26/11 a 25/12
-// e vence em 05/01; em Contas ela entra no período em que vence. Sem dia de fechamento, os imprevistos seguem o período de
+// Fatura: { id, inicio, fim, fechamento, vence, teto, fatura: true }. O fechamento é o último dia da fatura: a que fecha em
+// 29/12 junta os gastos de 30/11 a 29/12 e vence em 05/01; a seguinte começa em 30/12. Mudar o primeiro dia de uma fatura
+// é mudar o fechamento da anterior. Em Contas a fatura entra no período em que vence. Sem dia de fechamento, os imprevistos seguem o período de
 // Contas (o jeito antigo) e fatura.vencimento é só o dia em que eles vencem dentro de cada período.
 export const fatura = { fechamento: null, vencimento: null, ajustes: {} };
 const diaValido = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
@@ -143,7 +144,7 @@ export function listaFaturas(periodos = [], gastos = [], hoje = hojeIso(), ate =
   for (let ym = somarMeses(min.slice(0, 7), -1); ym <= somarMeses(max.slice(0, 7), 3); ym = somarMeses(ym, 1)) {
     const fech = fechamentoDe(ym);
     if (fech <= anterior) continue; // ajuste fora de ordem: a fatura fica junto da seguinte
-    lista.push({ id: ym, inicio: anterior, fim: somarDias(fech, -1), fechamento: fech, vence: vencimentoDe(fech), fatura: true });
+    lista.push({ id: ym, inicio: somarDias(anterior, 1), fim: fech, fechamento: fech, vence: vencimentoDe(fech), fatura: true });
     anterior = fech;
   }
   const ajustes = Object.entries(fatura.ajustes || {}).filter(([, a]) => a && Number.isFinite(a.teto)).sort(([a], [b]) => (a < b ? -1 : 1));
@@ -153,7 +154,8 @@ export function listaFaturas(periodos = [], gastos = [], hoje = hojeIso(), ate =
     const proprio = fatura.ajustes[f.id];
     if (proprio && Number.isFinite(proprio.teto)) herdado = proprio.teto;
     f.teto = herdado !== null ? herdado : tetoDoPeriodo({ inicio: somarDias(f.fim, 1) }, periodos);
-    f.fechamentoAjustado = !!(proprio && proprio.fechamento);
+    const anteriorAj = fatura.ajustes[somarMeses(f.id, -1)];
+    f.datasAjustadas = !!((proprio && proprio.fechamento) || (anteriorAj && anteriorAj.fechamento));
   }
   return lista;
 }
